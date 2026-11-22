@@ -107,7 +107,15 @@ struct PackingListView: View {
     private var list: some View {
         List {
             Section {
-                progressRow
+                if #available(iOS 18.0, *) {
+                    VStack(spacing: OuestTheme.Spacing.sm) {
+                        PackingSuitcaseView(items: viewModel.items)
+                            .frame(height: 220)
+                        progressRow
+                    }
+                } else {
+                    progressRow
+                }
             }
             .listRowBackground(OuestTheme.Colors.surface)
 

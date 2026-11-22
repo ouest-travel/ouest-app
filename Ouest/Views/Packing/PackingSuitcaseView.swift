@@ -1,0 +1,372 @@
+import RealityKit
+import SwiftUI
+
+/// The packing list's 3D suitcase (iOS 18+). Prototype.
+///
+/// An open ribbed-aluminium case. Ticking an item drops a prop for its
+/// category into the case; it lands under physics and settles on whatever
+/// is already there. Unticking pops that prop back out and fades it. When
+/// everything is packed the lid swings shut with a success haptic.
+/// Reduce Motion: props appear in place, the lid snaps, no physics.
+@available(iOS 18.0, *)
+struct PackingSuitcaseView: View {
+
+    let items: [PackingItem]
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motion = SuitcaseMotion()
+
+    /// What the scene reacts to: the packed items by category, and whether
+    /// the list is complete.
+    private struct Snapshot: Equatable {
+        var packed: [UUID: PackingCategory]
+        var isEverythingPacked: Bool
+    }
+
+    private var snapshot: Snapshot {
+        var packed: [UUID: PackingCategory] = [:]
+        for item in items where item.isPacked { packed[item.id] = item.category }
+        return Snapshot(packed: packed, isEverythingPacked: !items.isEmpty && packed.count == items.count)
+    }
+
+    var body: some View {
+        RealityView { content in
+            motion.reduceMotion = reduceMotion
+            await PackingSuitcaseScene.build(in: &content, motion: motion)
+        } placeholder: {
+            Color.clear
+        }
+        .onChange(of: snapshot, initial: true) { _, snapshot in
+            motion.sync(packed: snapshot.packed, isEverythingPacked: snapshot.isEverythingPacked)
+        }
+        .onChange(of: reduceMotion, initial: true) { _, newValue in
+            motion.reduceMotion = newValue
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Motion
+
+/// Owns the props and the lid. Adds and removals arrive from `sync`; the
+/// per-frame `tick` runs the exit animation for removed props, freezes
+/// bodies that have come to rest so the live-body count stays bounded, and
+/// springs the lid between open and closed.
+@available(iOS 18.0, *)
+@MainActor
+final class SuitcaseMotion {
+
+    var reduceMotion = false
+    var subscription: EventSubscription?
+
+    private var root: Entity?
+    private var lidPivot: Entity?
+    private var lightSource: Entity?
+
+    private struct Prop {
+        let entity: ModelEntity
+        let category: PackingCategory
+        let born: Float
+        var lastPosition: SIMD3<Float>
+        var restFrames = 0
+        var frozen = false
+        var simulated: Bool
+    }
+
+    private struct Leaving {
+        let entity: Entity
+        var velocity: SIMD3<Float>
+        let spin: simd_quatf
+        var age: Float = 0
+    }
+
+    private var props: [UUID: Prop] = [:]
+    private var leaving: [Leaving] = []
+    /// Applied once the scene exists; the first sync usually beats it.
+    private var pendingSync: (packed: [UUID: PackingCategory], isEverythingPacked: Bool)?
+    private var synced = false
+    private var placed = 0
+
+    private var isEverythingPacked = false
+    private var lidOpenness: Float = 1
+    private var lidVelocity: Float = 0
+    private var lidClosed = false
+    private var lastChange: Float = -10
+    private var time: Float = 0
+
+    /// Bodies RealityKit is still integrating. Beyond this the oldest resting
+    /// prop is frozen.
+    private static let maxLiveBodies = 24
+    private static let restFramesToFreeze = 40
+    private static let exitDuration: Float = 0.45
+
+    #if DEBUG
+    private var frameSamples = 0
+    private var frameTotal: Float = 0
+    private var frameWorst: Float = 0
+    #endif
+
+    func attach(root: Entity, lidPivot: Entity, lightSource: Entity?) {
+        self.root = root
+        self.lidPivot = lidPivot
+        self.lightSource = lightSource
+        applyLid()
+        if let pendingSync {
+            self.pendingSync = nil
+            sync(packed: pendingSync.packed, isEverythingPacked: pendingSync.isEverythingPacked)
+        }
+    }
+
+    /// Diffs the packed set against the props in the case.
+    func sync(packed: [UUID: PackingCategory], isEverythingPacked: Bool) {
+        guard root != nil else {
+            pendingSync = (packed, isEverythingPacked)
+            return
+        }
+        let initial = !synced
+        synced = true
+        for id in props.keys where packed[id] == nil {
+            remove(id)
+        }
+        var added = 0
+        for (id, category) in packed.sorted(by: { $0.key.uuidString < $1.key.uuidString }) where props[id] == nil {
+            add(id, category: category, inPlace: initial || reduceMotion, order: added)
+            added += 1
+        }
+        if self.isEverythingPacked != isEverythingPacked {
+            self.isEverythingPacked = isEverythingPacked
+            lastChange = time
+        }
+    }
+
+    // MARK: Adds and removals
+
+    private func add(_ id: UUID, category: PackingCategory, inPlace: Bool, order: Int) {
+        guard let root else { return }
+        let entity = PackingSuitcaseScene.prop(for: category)
+        if let lightSource {
+            PackingSuitcaseScene.receiveLight(entity, from: lightSource)
+        }
+
+        let simulated = !reduceMotion
+        if inPlace {
+            entity.position = slot(placed)
+            entity.orientation = simd_quatf(angle: Float(placed % 7) * 0.9, axis: [0, 1, 0])
+        } else {
+            // Released above the case, drifting toward the middle with a spin.
+            let w = PackingSuitcaseScene.width, d = PackingSuitcaseScene.depth
+            let x = Float.random(in: -w * 0.32 ... w * 0.32)
+            let z = Float.random(in: -d * 0.28 ... d * 0.28)
+            entity.position = [x, PackingSuitcaseScene.dropHeight + Float(order) * 0.04, z]
+            entity.orientation = simd_quatf(
+                angle: Float.random(in: 0 ... .pi),
+                axis: simd_normalize(SIMD3<Float>.random(in: -1...1))
+            )
+            entity.components.set(PhysicsMotionComponent(
+                linearVelocity: [-x * 1.2 + Float.random(in: -0.08...0.08), 0, -z * 1.2 + Float.random(in: -0.06...0.06)],
+                angularVelocity: SIMD3<Float>.random(in: -4.5...4.5)
+            ))
+        }
+        if simulated {
+            entity.components.set(PhysicsBodyComponent(
+                massProperties: .init(mass: 0.12),
+                material: PackingSuitcaseScene.propPhysics(),
+                mode: .dynamic
+            ))
+        }
+        placed += 1
+        root.addChild(entity)
+        props[id] = Prop(entity: entity, category: category, born: time, lastPosition: entity.position, simulated: simulated)
+        lastChange = time
+    }
+
+    private func remove(_ id: UUID) {
+        guard let prop = props.removeValue(forKey: id) else { return }
+        let entity = prop.entity
+        entity.components.remove(PhysicsBodyComponent.self)
+        entity.components.remove(CollisionComponent.self)
+        entity.components.remove(PhysicsMotionComponent.self)
+        entity.components.set(OpacityComponent(opacity: 1))
+        let velocity: SIMD3<Float> = reduceMotion ? .zero : [Float.random(in: -0.12...0.12), 0.95, Float.random(in: -0.05...0.05)]
+        let spin = simd_quatf(angle: reduceMotion ? 0 : 0.14, axis: simd_normalize(SIMD3<Float>.random(in: -1...1)))
+        leaving.append(Leaving(entity: entity, velocity: velocity, spin: spin))
+        lastChange = time
+
+        // Whatever was resting on it should settle again.
+        if !reduceMotion {
+            for key in props.keys where props[key]!.frozen {
+                setFrozen(&props[key]!, false)
+            }
+        }
+    }
+
+    /// A deterministic resting spot for props that appear without physics.
+    private func slot(_ index: Int) -> SIMD3<Float> {
+        let columns = 6, rows = 3
+        let perLayer = columns * rows
+        let layer = index / perLayer
+        let column = index % columns
+        let row = (index / columns) % rows
+        let w = PackingSuitcaseScene.width - 2 * PackingSuitcaseScene.wall - 0.05
+        let d = PackingSuitcaseScene.depth - 2 * PackingSuitcaseScene.wall - 0.045
+        let x = (Float(column) / Float(columns - 1) - 0.5) * w
+        let z = (Float(row) / Float(rows - 1) - 0.5) * d
+        return [x, 0.032 + Float(layer) * 0.04, z]
+    }
+
+    // MARK: Per frame
+
+    func tick(_ deltaTime: TimeInterval) {
+        let dt = Float(min(deltaTime, 1.0 / 30.0))
+        time += dt
+        #if DEBUG
+        sampleFrame(Float(deltaTime))
+        #endif
+
+        advanceLeaving(dt)
+        settleProps()
+        advanceLid(dt)
+    }
+
+    private func advanceLeaving(_ dt: Float) {
+        guard !leaving.isEmpty else { return }
+        var kept: [Leaving] = []
+        for var item in leaving {
+            item.age += dt
+            let progress = min(item.age / Self.exitDuration, 1)
+            if reduceMotion {
+                item.entity.components.set(OpacityComponent(opacity: 1 - progress))
+            } else {
+                item.velocity += PackingSuitcaseScene.gravity * dt * 0.6
+                item.entity.position += item.velocity * dt
+                item.entity.orientation = item.spin * item.entity.orientation
+                item.entity.components.set(OpacityComponent(opacity: 1 - progress * progress))
+                item.entity.scale = SIMD3<Float>(repeating: 1 - 0.3 * progress)
+            }
+            if progress >= 1 {
+                item.entity.removeFromParent()
+            } else {
+                kept.append(item)
+            }
+        }
+        leaving = kept
+    }
+
+    /// Freezes bodies that have stopped moving, and caps the number still
+    /// simulated by freezing the oldest ones first.
+    private func settleProps() {
+        var live = 0
+        for key in props.keys {
+            guard props[key]!.simulated, !props[key]!.frozen else { continue }
+            let position = props[key]!.entity.position
+            let moved = simd_distance(position, props[key]!.lastPosition)
+            props[key]!.lastPosition = position
+            props[key]!.restFrames = moved < 0.0004 ? props[key]!.restFrames + 1 : 0
+            if props[key]!.restFrames >= Self.restFramesToFreeze {
+                setFrozen(&props[key]!, true)
+            } else {
+                live += 1
+            }
+        }
+        if live > Self.maxLiveBodies {
+            let oldest = props.keys
+                .filter { props[$0]!.simulated && !props[$0]!.frozen }
+                .sorted { props[$0]!.born < props[$1]!.born }
+                .prefix(live - Self.maxLiveBodies)
+            for key in oldest { setFrozen(&props[key]!, true) }
+        }
+    }
+
+    private func setFrozen(_ prop: inout Prop, _ frozen: Bool) {
+        guard var body = prop.entity.components[PhysicsBodyComponent.self] else { return }
+        body.mode = frozen ? .static : .dynamic
+        prop.entity.components.set(body)
+        if !frozen {
+            prop.entity.components.set(PhysicsMotionComponent())
+        }
+        prop.frozen = frozen
+        prop.restFrames = 0
+    }
+
+    private var propsAtRest: Bool {
+        props.values.allSatisfy { !$0.simulated || $0.frozen || $0.restFrames > 8 }
+    }
+
+    private func advanceLid(_ dt: Float) {
+        // Close once the last prop has landed; open again the moment the
+        // list stops being complete.
+        let settled = time - lastChange > 0.7 && propsAtRest || time - lastChange > 2.2
+        let target: Float = isEverythingPacked && settled ? 0 : 1
+
+        if reduceMotion {
+            lidOpenness = target
+            lidVelocity = 0
+        } else {
+            let closing = target < lidOpenness
+            lidVelocity += ((closing ? 34 : 26) * (target - lidOpenness) - 6.5 * lidVelocity) * dt
+            lidOpenness += lidVelocity * dt
+            if lidOpenness < 0 {
+                lidOpenness = 0
+                lidVelocity *= -0.18
+            } else if lidOpenness > 1 {
+                lidOpenness = 1
+                lidVelocity *= -0.25
+            }
+        }
+
+        if lidOpenness < 0.02, !lidClosed {
+            lidClosed = true
+            HapticFeedback.success()
+        } else if lidOpenness > 0.3, lidClosed {
+            lidClosed = false
+        }
+        applyLid()
+    }
+
+    private func applyLid() {
+        lidPivot?.orientation = simd_quatf(angle: lidOpenness * PackingSuitcaseScene.lidOpenAngle, axis: [1, 0, 0])
+    }
+
+    #if DEBUG
+    /// Frame-time summary every few seconds, for judging the prototype.
+    private func sampleFrame(_ dt: Float) {
+        frameSamples += 1
+        frameTotal += dt
+        frameWorst = max(frameWorst, dt)
+        if frameTotal >= 4 {
+            let average = frameTotal / Float(frameSamples)
+            let live = props.values.filter { $0.simulated && !$0.frozen }.count
+            print(String(format: "suitcase: %.1f fps avg, worst frame %.1f ms, %d props (%d live)", 1 / average, frameWorst * 1000, props.count, live))
+            frameSamples = 0
+            frameTotal = 0
+            frameWorst = 0
+        }
+    }
+    #endif
+}
+
+// MARK: - Preview
+
+@available(iOS 18.0, *)
+#Preview("Suitcase") {
+    struct Harness: View {
+        @State private var items: [PackingItem] = PackingItem.starterItems.enumerated().map { index, starter in
+            PackingItem(
+                id: UUID(), tripId: UUID(), title: starter.title, category: starter.category,
+                assignedTo: nil, isPacked: index % 3 == 0, createdBy: UUID(), createdAt: nil, updatedAt: nil
+            )
+        }
+
+        var body: some View {
+            VStack {
+                PackingSuitcaseView(items: items)
+                    .frame(height: 220)
+                    .background(OuestTheme.Colors.surface)
+                List($items) { $item in
+                    Toggle(item.title, isOn: $item.isPacked)
+                }
+            }
+        }
+    }
+    return Harness()
+}

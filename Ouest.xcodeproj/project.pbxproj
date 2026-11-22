@@ -187,6 +187,8 @@
 		23711EBB414B281155204933 /* PackingListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16E3622E4886F62C30B4A3E8 /* PackingListView.swift */; };
 		38B631EF7821359D853D6999 /* AddPackingItemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A102E95EA0FA3FA30E22464 /* AddPackingItemView.swift */; };
 		280A8F33085DC1FE0E60F223 /* PackingItemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72B608511B80FADB9D1B1F3 /* PackingItemTests.swift */; };
+		17C854549A6A7CB1B6CA5762 /* PackingSuitcaseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A00AF8E3E2E8C3A80E2CAA8 /* PackingSuitcaseView.swift */; };
+		4B03AEEA598E215306BAA7C6 /* PackingSuitcaseScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95B32AD60209E99B82656ADC /* PackingSuitcaseScene.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -393,6 +395,8 @@
 		16E3622E4886F62C30B4A3E8 /* PackingListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackingListView.swift; sourceTree = "<group>"; };
 		6A102E95EA0FA3FA30E22464 /* AddPackingItemView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddPackingItemView.swift; sourceTree = "<group>"; };
 		E72B608511B80FADB9D1B1F3 /* PackingItemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackingItemTests.swift; sourceTree = "<group>"; };
+		9A00AF8E3E2E8C3A80E2CAA8 /* PackingSuitcaseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackingSuitcaseView.swift; sourceTree = "<group>"; };
+		95B32AD60209E99B82656ADC /* PackingSuitcaseScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackingSuitcaseScene.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -897,6 +901,8 @@
 		53ECC828AECC70F0F6DA6DE6 /* Packing */ = {
 			isa = PBXGroup;
 			children = (
+				95B32AD60209E99B82656ADC /* PackingSuitcaseScene.swift */,
+				9A00AF8E3E2E8C3A80E2CAA8 /* PackingSuitcaseView.swift */,
 				6A102E95EA0FA3FA30E22464 /* AddPackingItemView.swift */,
 				16E3622E4886F62C30B4A3E8 /* PackingListView.swift */,
 			);
@@ -1025,6 +1031,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4B03AEEA598E215306BAA7C6 /* PackingSuitcaseScene.swift in Sources */,
+				17C854549A6A7CB1B6CA5762 /* PackingSuitcaseView.swift in Sources */,
 				38B631EF7821359D853D6999 /* AddPackingItemView.swift in Sources */,
 				23711EBB414B281155204933 /* PackingListView.swift in Sources */,
 				FB2B1C10CF843E740CAC3F0C /* PackingListViewModel.swift in Sources */,
