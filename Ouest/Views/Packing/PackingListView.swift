@@ -109,7 +109,7 @@ struct PackingListView: View {
             Section {
                 if #available(iOS 18.0, *) {
                     VStack(spacing: OuestTheme.Spacing.sm) {
-                        PackingSuitcaseView(items: viewModel.items)
+                        PackingSuitcaseView(items: viewModel.items, tripName: trip.title, destination: trip.destination)
                             .frame(height: 220)
                         progressRow
                     }

@@ -181,6 +181,7 @@
 		A1B2C3D400000000000000F2 /* SharePrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000000F3 /* SharePrompt.swift */; };
 		A1B2C3D400000000000000F0 /* UsageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000000F1 /* UsageService.swift */; };
 		A1B2C3D400000000000000D4 /* Passport.usdz in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000000D5 /* Passport.usdz */; };
+		A1B2C3D400000000000000E6 /* Suitcase in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000000E7 /* Suitcase */; };
 		6B45ABAD972D48471A4C9B3B /* PackingItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6FA807B1C835A76E45C4DCB /* PackingItem.swift */; };
 		6A923A5381EC60161DEEF388 /* PackingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74C06250A5B0A5E65E073CC9 /* PackingService.swift */; };
 		FB2B1C10CF843E740CAC3F0C /* PackingListViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87A97BEB1744F3F8609B57D7 /* PackingListViewModel.swift */; };
@@ -389,6 +390,7 @@
 		A1B2C3D400000000000000F3 /* SharePrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharePrompt.swift; sourceTree = "<group>"; };
 		A1B2C3D400000000000000F1 /* UsageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageService.swift; sourceTree = "<group>"; };
 		A1B2C3D400000000000000D5 /* Passport.usdz */ = {isa = PBXFileReference; lastKnownFileType = file.usdz; path = Passport.usdz; sourceTree = "<group>"; };
+		A1B2C3D400000000000000E7 /* Suitcase */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Suitcase; sourceTree = "<group>"; };
 		C6FA807B1C835A76E45C4DCB /* PackingItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackingItem.swift; sourceTree = "<group>"; };
 		74C06250A5B0A5E65E073CC9 /* PackingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackingService.swift; sourceTree = "<group>"; };
 		87A97BEB1744F3F8609B57D7 /* PackingListViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackingListViewModel.swift; sourceTree = "<group>"; };
@@ -894,6 +896,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D400000000000000D5 /* Passport.usdz */,
+				A1B2C3D400000000000000E7 /* Suitcase */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -1020,6 +1023,7 @@
 				DD770E3B6CD09CC9A331E8A7 /* Assets.xcassets in Resources */,
 				F1E2D3C4B5A6F7E8D9C0B1A2 /* Fraunces.ttf in Resources */,
 				A1B2C3D400000000000000D4 /* Passport.usdz in Resources */,
+				A1B2C3D400000000000000E6 /* Suitcase in Resources */,
 				EB2A98C3C318AAA1A0AC2DAF /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

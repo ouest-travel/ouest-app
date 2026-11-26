@@ -4,11 +4,13 @@ import UIKit
 
 /// Geometry and materials for the packing suitcase (iOS 18+). Prototype.
 ///
-/// Everything is primitive or generated: rounded boxes for the shell and
-/// lid, cylinders for the corner posts, a corrugated panel mesh for the
-/// ribbed aluminium faces, and one primitive prop per `PackingCategory`.
-/// Units are metres; the floor of the case is y = 0 and the camera is
-/// framed so the case fills about 60% of the view width.
+/// Everything is primitive or generated: rounded boxes for the shell, lid
+/// and props, a corrugated panel mesh for the ribbed faces, a torus segment
+/// for the charger cable. Surfaces come from four CC0 texture packs in
+/// `Resources/Models/Suitcase` (brushed steel, cotton weave, leather,
+/// scratched plastic), tinted per part. Units are metres; the floor of the
+/// case is y = 0 and the camera is framed so the case fills about 60% of
+/// the view width.
 @available(iOS 18.0, *)
 @MainActor
 enum PackingSuitcaseScene {
@@ -16,8 +18,8 @@ enum PackingSuitcaseScene {
     // Case dimensions.
     static let width: Float = 0.30
     static let depth: Float = 0.20
-    static let height: Float = 0.085
-    static let lidHeight: Float = 0.035
+    static let height: Float = 0.10
+    static let lidHeight: Float = 0.045
     static let wall: Float = 0.006
     static let floorThickness: Float = 0.006
     static let cornerRadius: Float = 0.009
@@ -27,14 +29,19 @@ enum PackingSuitcaseScene {
     static let dropHeight: Float = 0.30
     static let gravity: SIMD3<Float> = [0, -3.2, 0]
 
-    static func build(in content: inout RealityViewCameraContent, motion: SuitcaseMotion) async {
+    static func build(
+        in content: inout RealityViewCameraContent,
+        tripName: String,
+        destination: String,
+        motion: SuitcaseMotion
+    ) async {
         let camera = PerspectiveCamera()
         camera.camera.fieldOfViewInDegrees = 30
         camera.camera.near = 0.05
         camera.camera.far = 3
         // Steep enough that the front wall hides little of the floor.
-        let target: SIMD3<Float> = [0, 0.06, -0.025]
-        camera.look(at: target, from: target + [0, 0.50, 0.42], relativeTo: nil)
+        let target: SIMD3<Float> = [0, 0.07, -0.025]
+        camera.look(at: target, from: target + [0, 0.53, 0.45], relativeTo: nil)
         content.add(camera)
 
         // Lighting: the shared studio image for reflections, and a key light
@@ -48,22 +55,24 @@ enum PackingSuitcaseScene {
             lightSource = light
         }
         let key = DirectionalLight()
-        key.light.intensity = 1800
+        key.light.intensity = 2600
         key.shadow = DirectionalLightComponent.Shadow(maximumDistance: 1, depthBias: 1)
         key.look(at: .zero, from: [-0.35, 0.9, 0.55], relativeTo: nil)
         content.add(key)
+
+        let materials = await SuitcaseMaterials.load()
 
         let root = Entity()
         var simulation = PhysicsSimulationComponent()
         simulation.gravity = gravity
         root.components.set(simulation)
 
-        let base = buildBase()
-        root.addChild(base)
+        root.addChild(buildBase(materials))
+        root.addChild(await buildTag(tripName: tripName, materials))
 
         let lidPivot = Entity()
         lidPivot.position = [0, height, -depth / 2]
-        lidPivot.addChild(buildLid())
+        lidPivot.addChild(await buildLid(destination: destination, materials))
         root.addChild(lidPivot)
 
         if let lightSource {
@@ -71,7 +80,7 @@ enum PackingSuitcaseScene {
         }
         content.add(root)
 
-        motion.attach(root: root, lidPivot: lidPivot, lightSource: lightSource)
+        motion.attach(root: root, lidPivot: lidPivot, lightSource: lightSource, materials: materials)
         motion.subscription = content.subscribe(to: SceneEvents.Update.self) { event in
             motion.tick(event.deltaTime)
         }
@@ -86,10 +95,10 @@ enum PackingSuitcaseScene {
 
     // MARK: Shell
 
-    private static func buildBase() -> Entity {
+    private static func buildBase(_ materials: SuitcaseMaterials) -> Entity {
         let base = Entity()
-        let metal = aluminium()
-        let lining = lining()
+        let metal = materials.steel(tiling: 2)
+        let lining = materials.lining()
         let w = width, d = depth, h = height, t = wall
 
         let floor = ModelEntity(
@@ -135,16 +144,16 @@ enum PackingSuitcaseScene {
         addLining(size: [skin, innerH, innerD], at: [-innerW / 2 + skin / 2, innerH / 2, 0])
 
         // Ribbed faces: front and both sides.
-        if let front = corrugatedPanel(width: w - 2 * cornerRadius, height: h - 0.012, ribs: 13) {
+        if let front = corrugatedPanel(width: w - 2 * cornerRadius, height: h - 0.012, ribs: 13, material: metal) {
             front.position = [0, h / 2, d / 2]
             base.addChild(front)
         }
-        if let right = corrugatedPanel(width: d - 2 * cornerRadius, height: h - 0.012, ribs: 9) {
+        if let right = corrugatedPanel(width: d - 2 * cornerRadius, height: h - 0.012, ribs: 9, material: metal) {
             right.position = [w / 2, h / 2, 0]
             right.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
             base.addChild(right)
         }
-        if let left = corrugatedPanel(width: d - 2 * cornerRadius, height: h - 0.012, ribs: 9) {
+        if let left = corrugatedPanel(width: d - 2 * cornerRadius, height: h - 0.012, ribs: 9, material: metal) {
             left.position = [-w / 2, h / 2, 0]
             left.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 1, 0])
             base.addChild(left)
@@ -154,9 +163,9 @@ enum PackingSuitcaseScene {
 
     /// The lid in its hinge frame: origin on the hinge, +z toward the
     /// front edge, +y up when closed.
-    private static func buildLid() -> Entity {
+    private static func buildLid(destination: String, _ materials: SuitcaseMaterials) async -> Entity {
         let lid = Entity()
-        let metal = aluminium()
+        let metal = materials.steel(tiling: 2)
         let w = width, d = depth, lh = lidHeight, t = wall
 
         func slab(_ size: SIMD3<Float>, at position: SIMD3<Float>, _ material: PhysicallyBasedMaterial) {
@@ -172,23 +181,92 @@ enum PackingSuitcaseScene {
         slab([w, lh, t], at: [0, lh / 2, t / 2], metal)
         slab([t, lh, d], at: [w / 2 - t / 2, lh / 2, d / 2], metal)
         slab([t, lh, d], at: [-w / 2 + t / 2, lh / 2, d / 2], metal)
-        slab([w - 2 * t, 0.0008, d - 2 * t], at: [0, lh - t - 0.0004, d / 2], lining())
+        slab([w - 2 * t, 0.0008, d - 2 * t], at: [0, lh - t - 0.0004, d / 2], materials.lining())
 
-        if let top = corrugatedPanel(width: w - 2 * cornerRadius, height: d - 2 * cornerRadius, ribs: 13) {
+        if let top = corrugatedPanel(width: w - 2 * cornerRadius, height: d - 2 * cornerRadius, ribs: 13, material: metal) {
             top.position = [0, lh, d / 2]
             top.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
             lid.addChild(top)
         }
+
+        // Destination sticker, slapped on the ribs toward one corner.
+        let trimmed = destination.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty,
+           let color = try? await RealityStudio.colorTexture(StickerArtwork(destination: trimmed), size: CGSize(width: 384, height: 256)),
+           let mask = try? await RealityStudio.maskTexture(StickerMask(), size: CGSize(width: 384, height: 256)) {
+            var material = PhysicallyBasedMaterial()
+            material.baseColor = .init(tint: .white, texture: .init(color))
+            material.roughness = .init(floatLiteral: 0.55)
+            material.metallic = .init(floatLiteral: 0)
+            material.blending = .transparent(opacity: .init(scale: 1, texture: .init(mask)))
+            let sticker = ModelEntity(mesh: .generatePlane(width: 0.078, height: 0.052), materials: [material])
+            sticker.position = [w * 0.22, lh + 0.0028, d * 0.62]
+            sticker.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0]) * simd_quatf(angle: -0.18, axis: [0, 0, 1])
+            lid.addChild(sticker)
+        }
         return lid
+    }
+
+    /// A handle on the right-hand end of the shell with a luggage tag
+    /// hanging from it, turned a little toward the camera.
+    private static func buildTag(tripName: String, _ materials: SuitcaseMaterials) async -> Entity {
+        let handle = Entity()
+        let metal = materials.steel(tiling: 1)
+        let x = width / 2
+        let y = height - 0.016
+
+        let grip = ModelEntity(mesh: .generateBox(width: 0.006, height: 0.006, depth: 0.07, cornerRadius: 0.0028), materials: [metal])
+        grip.position = [x + 0.011, y, 0]
+        handle.addChild(grip)
+        for z: Float in [-0.03, 0.03] {
+            let post = ModelEntity(mesh: .generateBox(width: 0.013, height: 0.005, depth: 0.005, cornerRadius: 0.002), materials: [metal])
+            post.position = [x + 0.0055, y, z]
+            handle.addChild(post)
+        }
+
+        let name = tripName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let texture = try? await RealityStudio.colorTexture(
+            TagArtwork(tripName: name.isEmpty ? "Ouest" : name), size: CGSize(width: 256, height: 376)
+        ) else { return handle }
+        var face = materials.plastic(tint: .white, roughness: 0.5)
+        face.baseColor = .init(tint: .white, texture: .init(texture))
+        face.textureCoordinateTransform = .init()
+
+        // The tag has flopped forward off the grip and leans against the
+        // end of the case, tipped up so the camera can read it. Built
+        // facing +z with the strap above, then tilted back and turned
+        // toward the front.
+        let tag = Entity()
+        tag.position = [x + 0.034, y - 0.024, 0.04]
+        tag.orientation = simd_quatf(angle: 0.6, axis: [0, 1, 0]) * simd_quatf(angle: -0.8, axis: [1, 0, 0])
+        let strap = ModelEntity(
+            mesh: .generateBox(width: 0.004, height: 0.02, depth: 0.0012, cornerRadius: 0.0005),
+            materials: [materials.leather(tint: UIColor(red: 0.45, green: 0.30, blue: 0.18, alpha: 1), tiling: 2)]
+        )
+        strap.position = [0, 0.038, 0]
+        tag.addChild(strap)
+        let card = ModelEntity(
+            mesh: .generateBox(width: 0.04, height: 0.058, depth: 0.0014, cornerRadius: 0.003),
+            materials: [materials.plastic(tint: UIColor(red: 0.97, green: 0.95, blue: 0.90, alpha: 1), roughness: 0.5)]
+        )
+        tag.addChild(card)
+        let print = ModelEntity(mesh: .generatePlane(width: 0.04, height: 0.058), materials: [face])
+        print.position = [0, 0, 0.0008]
+        tag.addChild(print)
+        handle.addChild(tag)
+        return handle
     }
 
     /// A panel in the XY plane facing +Z whose surface rises and falls in
     /// `ribs` cosine ridges across its width. The ridges stand proud of the
     /// face it is laid on.
-    private static func corrugatedPanel(width: Float, height: Float, ribs: Int, relief: Float = 0.0022) -> ModelEntity? {
+    private static func corrugatedPanel(
+        width: Float, height: Float, ribs: Int, relief: Float = 0.0022, material: PhysicallyBasedMaterial
+    ) -> ModelEntity? {
         let columns = ribs * 10
         var positions: [SIMD3<Float>] = []
         var normals: [SIMD3<Float>] = []
+        var uvs: [SIMD2<Float>] = []
         var indices: [UInt32] = []
         let frequency = 2 * Float.pi * Float(ribs) / width
 
@@ -199,9 +277,10 @@ enum PackingSuitcaseScene {
             let z = relief * 0.5 * (1 + cos(phase))
             let slope = -relief * 0.5 * sin(phase) * frequency
             let normal = simd_normalize(SIMD3<Float>(-slope, 0, 1))
-            for y in [-height / 2, height / 2] {
+            for (v, y) in [(Float(0), -height / 2), (Float(1), height / 2)] {
                 positions.append([x, y, z])
                 normals.append(normal)
+                uvs.append([u * width / height, v])
             }
         }
         for column in 0..<columns {
@@ -212,95 +291,343 @@ enum PackingSuitcaseScene {
         var descriptor = MeshDescriptor(name: "corrugated")
         descriptor.positions = MeshBuffer(positions)
         descriptor.normals = MeshBuffer(normals)
+        descriptor.textureCoordinates = MeshBuffer(uvs)
         descriptor.primitives = .triangles(indices)
         guard let mesh = try? MeshResource.generate(from: [descriptor]) else { return nil }
-        return ModelEntity(mesh: mesh, materials: [aluminium(roughness: 0.26)])
+        return ModelEntity(mesh: mesh, materials: [material])
+    }
+
+    /// An open ring of tube: the charger's cable loop. Lies in the XZ plane.
+    private static func torusSegment(majorRadius: Float, minorRadius: Float, sweep: Float, segments: Int = 36, sides: Int = 10) -> MeshResource? {
+        var positions: [SIMD3<Float>] = []
+        var normals: [SIMD3<Float>] = []
+        var uvs: [SIMD2<Float>] = []
+        var indices: [UInt32] = []
+        for i in 0...segments {
+            let a = sweep * Float(i) / Float(segments)
+            let ring = SIMD3<Float>(cos(a), 0, sin(a))
+            for j in 0...sides {
+                let b = 2 * Float.pi * Float(j) / Float(sides)
+                let normal = simd_normalize(ring * cos(b) + SIMD3<Float>(0, sin(b), 0))
+                positions.append(ring * majorRadius + normal * minorRadius)
+                normals.append(normal)
+                uvs.append([Float(i) / Float(segments) * 4, Float(j) / Float(sides)])
+            }
+        }
+        let stride = UInt32(sides + 1)
+        for i in 0..<segments {
+            for j in 0..<sides {
+                let a = UInt32(i) * stride + UInt32(j), b = a + stride
+                indices += [a, a + 1, b, b, a + 1, b + 1]
+            }
+        }
+        var descriptor = MeshDescriptor(name: "torus")
+        descriptor.positions = MeshBuffer(positions)
+        descriptor.normals = MeshBuffer(normals)
+        descriptor.textureCoordinates = MeshBuffer(uvs)
+        descriptor.primitives = .triangles(indices)
+        return try? MeshResource.generate(from: [descriptor])
     }
 
     // MARK: Props
 
-    /// One primitive per category, sized to pile a dozen or two into the
-    /// case. Colours are albedos, not UI tokens, so they are literals.
-    static func prop(for category: PackingCategory) -> ModelEntity {
-        let mesh: MeshResource
-        let shape: ShapeResource
-        let material: PhysicallyBasedMaterial
-        switch category {
-        case .essentials:
-            // A bottle.
-            mesh = .generateCylinder(height: 0.058, radius: 0.016)
-            shape = .generateConvex(from: mesh)
-            material = matte(UIColor(red: 0.16, green: 0.60, blue: 0.62, alpha: 1), roughness: 0.3, clearcoat: 0.5)
-        case .clothing:
-            // Rolled clothes: a capsule built from a cylinder and two caps.
-            let radius: Float = 0.018, length: Float = 0.034
-            mesh = .generateCylinder(height: length, radius: radius)
-            shape = .generateCapsule(height: length + 2 * radius, radius: radius)
-            material = matte(UIColor(red: 0.93, green: 0.47, blue: 0.42, alpha: 1), roughness: 0.9)
-            let entity = ModelEntity(mesh: mesh, materials: [material])
-            for end: Float in [-1, 1] {
-                let cap = ModelEntity(mesh: .generateSphere(radius: radius), materials: [material])
-                cap.position = [0, end * length / 2, 0]
-                entity.addChild(cap)
-            }
-            entity.components.set(CollisionComponent(shapes: [shape]))
-            return entity
-        case .toiletries:
-            mesh = .generateSphere(radius: 0.021)
-            shape = .generateSphere(radius: 0.021)
-            material = matte(UIColor(red: 0.60, green: 0.86, blue: 0.74, alpha: 1), roughness: 0.35, clearcoat: 0.6)
-        case .tech:
-            // A power bank.
-            let size: SIMD3<Float> = [0.056, 0.017, 0.034]
-            mesh = .generateBox(width: size.x, height: size.y, depth: size.z, cornerRadius: 0.003)
-            shape = .generateBox(size: size)
-            material = matte(UIColor(red: 0.20, green: 0.21, blue: 0.25, alpha: 1), roughness: 0.4, clearcoat: 0.3)
-        case .documents:
-            // A passport.
-            let size: SIMD3<Float> = [0.044, 0.009, 0.062]
-            mesh = .generateBox(width: size.x, height: size.y, depth: size.z, cornerRadius: 0.002)
-            shape = .generateBox(size: size)
-            material = matte(UIColor(red: 0.48, green: 0.13, blue: 0.19, alpha: 1), roughness: 0.6)
-        case .other:
-            let size: SIMD3<Float> = [0.038, 0.038, 0.038]
-            mesh = .generateBox(width: size.x, height: size.y, depth: size.z, cornerRadius: 0.0025)
-            shape = .generateBox(size: size)
-            material = matte(UIColor(red: 0.85, green: 0.70, blue: 0.48, alpha: 1), roughness: 0.85)
+    /// One prop per category, sized to pile a dozen or two into the case.
+    /// All of them are flat-bottomed so they settle rather than roll.
+    /// `variant` picks between tint options. Colours are albedos, not UI
+    /// tokens, so they are literals.
+    static func prop(for category: PackingCategory, variant: Int, materials: SuitcaseMaterials) -> ModelEntity {
+        func rounded(_ size: SIMD3<Float>, _ radius: Float, _ material: PhysicallyBasedMaterial) -> ModelEntity {
+            ModelEntity(mesh: .generateBox(width: size.x, height: size.y, depth: size.z, cornerRadius: radius), materials: [material])
         }
-        let entity = ModelEntity(mesh: mesh, materials: [material])
+        func part(_ size: SIMD3<Float>, _ radius: Float, _ material: PhysicallyBasedMaterial, at position: SIMD3<Float>, turned angle: Float = 0, axis: SIMD3<Float> = [0, 1, 0]) -> ModelEntity {
+            let entity = rounded(size, radius, material)
+            entity.position = position
+            if angle != 0 { entity.orientation = simd_quatf(angle: angle, axis: axis) }
+            return entity
+        }
+
+        let entity: ModelEntity
+        let shape: ShapeResource
+        switch category {
+        case .clothing:
+            // A folded shirt: a soft slab, a V collar at the back edge and
+            // a sleeve fold down one side.
+            let tints = [
+                UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1),   // Ouest blue
+                UIColor(red: 0.49, green: 0.80, blue: 0.98, alpha: 1),   // sky
+                UIColor(red: 0.98, green: 0.93, blue: 0.80, alpha: 1)    // cream
+            ]
+            let tint = tints[variant % tints.count]
+            let fabric = materials.fabric(tint: tint)
+            let size: SIMD3<Float> = [0.054, 0.014, 0.042]
+            entity = rounded(size, 0.005, fabric)
+            let seam = materials.fabric(tint: tint.shaded(0.82))
+            entity.addChild(part([0.013, 0.0022, 0.0028], 0.001, seam, at: [-0.0045, size.y / 2, -0.014], turned: 0.6))
+            entity.addChild(part([0.013, 0.0022, 0.0028], 0.001, seam, at: [0.0045, size.y / 2, -0.014], turned: -0.6))
+            entity.addChild(part([0.0024, 0.0016, 0.034], 0.0008, seam, at: [-0.017, size.y / 2, 0.003]))
+            shape = .generateBox(size: size)
+        case .toiletries:
+            // A wash bag with a zip along the top.
+            let size: SIMD3<Float> = [0.052, 0.03, 0.032]
+            let tint = UIColor(red: 0.36, green: 0.72, blue: 0.64, alpha: 1)
+            entity = rounded(size, 0.01, materials.plastic(tint: tint, roughness: 0.75))
+            let zip = materials.plastic(tint: UIColor(white: 0.22, alpha: 1), roughness: 0.5)
+            entity.addChild(part([0.044, 0.0032, 0.0036], 0.0012, zip, at: [0, size.y / 2 - 0.0004, 0]))
+            entity.addChild(part([0.006, 0.0022, 0.0028], 0.0008, zip, at: [0.024, size.y / 2 - 0.001, 0.0035]))
+            shape = .generateBox(size: size)
+        case .documents:
+            // A passport: leather booklet with a raised spine and a foil cover.
+            let size: SIMD3<Float> = [0.037, 0.0062, 0.051]
+            let navy = UIColor(red: 0.10, green: 0.14, blue: 0.36, alpha: 1)
+            let leather = materials.leather(tint: navy, tiling: 3)
+            entity = rounded(size, 0.0015, leather)
+            entity.addChild(part([0.004, size.y + 0.0008, size.z], 0.0015, leather, at: [-size.x / 2 + 0.002, 0, 0]))
+            if let cover = materials.passportCover {
+                var material = leather
+                material.baseColor = .init(tint: .white, texture: .init(cover))
+                material.textureCoordinateTransform = .init()
+                let face = ModelEntity(mesh: .generatePlane(width: 0.03, height: 0.044), materials: [material])
+                face.position = [0.0025, size.y / 2 + 0.0002, 0]
+                face.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+                entity.addChild(face)
+            }
+            shape = .generateBox(size: size)
+        case .tech:
+            // A charger brick with a loop of cable beside it.
+            let size: SIMD3<Float> = [0.03, 0.019, 0.03]
+            entity = rounded(size, 0.005, materials.plastic(tint: UIColor(white: 0.94, alpha: 1), roughness: 0.45))
+            let dark = materials.plastic(tint: UIColor(white: 0.16, alpha: 1), roughness: 0.6)
+            entity.addChild(part([0.009, 0.0035, 0.009], 0.0012, dark, at: [0, size.y / 2 - 0.0006, 0]))
+            if let loop = torusSegment(majorRadius: 0.011, minorRadius: 0.0019, sweep: 5.3) {
+                let cable = ModelEntity(mesh: loop, materials: [dark])
+                cable.position = [0.026, -size.y / 2 + 0.0019, 0.002]
+                cable.orientation = simd_quatf(angle: 0.9, axis: [0, 1, 0])
+                entity.addChild(cable)
+            }
+            shape = .generateBox(size: [0.056, size.y, 0.03]).offsetBy(translation: [0.013, 0, 0])
+        case .essentials:
+            // A pair of trainers, side by side.
+            let sole = materials.plastic(tint: UIColor(white: 0.25, alpha: 1), roughness: 0.8)
+            let upper = materials.fabric(tint: UIColor(red: 0.96, green: 0.95, blue: 0.92, alpha: 1))
+            let footprint: SIMD3<Float> = [0.05, 0.028, 0.046]
+            entity = rounded([0.05, 0.01, 0.021], 0.004, sole)
+            let right = part([0.05, 0.01, 0.021], 0.004, sole, at: [0, 0, 0.024])
+            for shoe in [entity, right] {
+                shoe.addChild(part([0.038, 0.015, 0.019], 0.006, upper, at: [-0.005, 0.012, 0]))
+                shoe.addChild(part([0.018, 0.009, 0.019], 0.0045, upper, at: [0.015, 0.009, 0]))
+            }
+            entity.addChild(right)
+            shape = .generateBox(size: footprint).offsetBy(translation: [0, 0.009, 0.012])
+        case .other:
+            // A small cardboard box with a strip of tape.
+            let size: SIMD3<Float> = [0.036, 0.034, 0.036]
+            entity = rounded(size, 0.002, materials.cardboard())
+            entity.addChild(part([0.0368, 0.0006, 0.009], 0.0002, materials.plastic(tint: UIColor(red: 0.90, green: 0.80, blue: 0.62, alpha: 1), roughness: 0.4), at: [0, size.y / 2, 0]))
+            shape = .generateBox(size: size)
+        }
         entity.components.set(CollisionComponent(shapes: [shape]))
+        entity.scale = SIMD3<Float>(repeating: propScale)
         return entity
     }
 
+    /// Props are modelled at real-world size and shown larger than life so
+    /// they read at phone size; a dozen still fit in two layers.
+    static let propScale: Float = 1.3
+
     static func propPhysics() -> PhysicsMaterialResource {
-        .generate(staticFriction: 0.8, dynamicFriction: 0.7, restitution: 0.32)
+        .generate(staticFriction: 1.0, dynamicFriction: 0.9, restitution: 0.22)
     }
 
     private static func shellPhysics() -> PhysicsMaterialResource {
-        .generate(staticFriction: 0.8, dynamicFriction: 0.7, restitution: 0.2)
+        .generate(staticFriction: 1.0, dynamicFriction: 0.9, restitution: 0.1)
+    }
+}
+
+// MARK: - Materials
+
+/// The texture packs, loaded once per scene, and the tinted materials made
+/// from them. Albedos are material properties, not UI colours, so they are
+/// literals.
+@available(iOS 18.0, *)
+@MainActor
+final class SuitcaseMaterials {
+
+    private var textures: [String: TextureResource] = [:]
+    private(set) var passportCover: TextureResource?
+
+    static func load() async -> SuitcaseMaterials {
+        let materials = SuitcaseMaterials()
+        let maps: [(String, TextureResource.Semantic)] = [
+            ("Metal_Color", .color), ("Metal_Normal", .normal), ("Metal_Roughness", .raw),
+            ("Fabric_Normal", .normal), ("Fabric_Roughness", .raw),
+            ("Leather_Normal", .normal), ("Leather_Roughness", .raw),
+            ("Plastic_Normal", .normal), ("Plastic_Roughness", .raw)
+        ]
+        for (name, semantic) in maps {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "jpg", subdirectory: "Suitcase") else { continue }
+            if let texture = try? await TextureResource(
+                contentsOf: url, withName: name,
+                options: .init(semantic: semantic, mipmapsMode: .allocateAndGenerateAll)
+            ) {
+                materials.textures[name] = texture
+            }
+        }
+        materials.passportCover = try? await RealityStudio.colorTexture(PassportCoverArtwork(), size: CGSize(width: 256, height: 376))
+        return materials
     }
 
-    // MARK: Materials
-
-    /// Brushed rather than polished: a little diffuse so the faces that
-    /// reflect the dark studio floor still read as light metal.
-    private static func aluminium(roughness: Float = 0.45) -> PhysicallyBasedMaterial {
-        var material = RealityStudio.metal(UIColor(red: 0.86, green: 0.87, blue: 0.89, alpha: 1), roughness: roughness, clearcoat: 0.1)
-        material.metallic = .init(floatLiteral: 0.85)
-        return material
-    }
-
-    private static func lining() -> PhysicallyBasedMaterial {
-        matte(UIColor(red: 0.12, green: 0.15, blue: 0.24, alpha: 1), roughness: 0.95)
-    }
-
-    private static func matte(_ color: UIColor, roughness: Float, clearcoat: Float = 0) -> PhysicallyBasedMaterial {
+    private func make(
+        tint: UIColor, color: String? = nil, normal: String? = nil, roughness: String? = nil,
+        roughnessScale: Float, metallic: Float, tiling: Float, clearcoat: Float = 0
+    ) -> PhysicallyBasedMaterial {
         var material = PhysicallyBasedMaterial()
-        material.baseColor = .init(tint: color)
-        material.metallic = .init(floatLiteral: 0)
-        material.roughness = .init(floatLiteral: roughness)
+        if let color = color.flatMap({ textures[$0] }) {
+            material.baseColor = .init(tint: tint, texture: .init(color))
+        } else {
+            material.baseColor = .init(tint: tint)
+        }
+        if let normal = normal.flatMap({ textures[$0] }) {
+            material.normal = .init(texture: .init(normal))
+        }
+        if let roughness = roughness.flatMap({ textures[$0] }) {
+            material.roughness = .init(scale: roughnessScale, texture: .init(roughness))
+        } else {
+            material.roughness = .init(floatLiteral: roughnessScale)
+        }
+        material.metallic = .init(floatLiteral: metallic)
         material.clearcoat = .init(floatLiteral: clearcoat)
-        material.clearcoatRoughness = .init(floatLiteral: 0.25)
+        material.clearcoatRoughness = .init(floatLiteral: 0.3)
+        material.textureCoordinateTransform = .init(scale: [tiling, tiling])
         return material
+    }
+
+    /// Brushed steel for the shell. Lit mostly by the studio image, so the
+    /// tint runs light to keep the faces that see the dark floor from going
+    /// grey.
+    func steel(tiling: Float) -> PhysicallyBasedMaterial {
+        make(
+            tint: .white,
+            color: "Metal_Color", normal: "Metal_Normal", roughness: "Metal_Roughness",
+            roughnessScale: 0.8, metallic: 0.6, tiling: tiling, clearcoat: 0.2
+        )
+    }
+
+    func fabric(tint: UIColor, tiling: Float = 3) -> PhysicallyBasedMaterial {
+        make(tint: tint, normal: "Fabric_Normal", roughness: "Fabric_Roughness", roughnessScale: 1, metallic: 0, tiling: tiling)
+    }
+
+    func leather(tint: UIColor, tiling: Float) -> PhysicallyBasedMaterial {
+        make(tint: tint, normal: "Leather_Normal", roughness: "Leather_Roughness", roughnessScale: 0.9, metallic: 0, tiling: tiling, clearcoat: 0.2)
+    }
+
+    func plastic(tint: UIColor, roughness: Float, tiling: Float = 3) -> PhysicallyBasedMaterial {
+        make(tint: tint, normal: "Plastic_Normal", roughness: "Plastic_Roughness", roughnessScale: roughness, metallic: 0, tiling: tiling)
+    }
+
+    func cardboard() -> PhysicallyBasedMaterial {
+        make(tint: UIColor(red: 0.80, green: 0.64, blue: 0.45, alpha: 1), roughnessScale: 0.95, metallic: 0, tiling: 1)
+    }
+
+    /// The case lining: dark navy weave.
+    func lining() -> PhysicallyBasedMaterial {
+        fabric(tint: UIColor(red: 0.13, green: 0.16, blue: 0.27, alpha: 1), tiling: 8)
+    }
+}
+
+private extension UIColor {
+    func shaded(_ factor: CGFloat) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        return UIColor(red: r * factor, green: g * factor, blue: b * factor, alpha: a)
+    }
+}
+
+// MARK: - Baked artwork
+//
+// Rendered to textures, so sizes are texture pixels and colours are
+// albedos rather than UI tokens. Both are deliberately fixed.
+
+private struct PassportCoverArtwork: View {
+    var body: some View {
+        ZStack {
+            Color(red: 0.10, green: 0.14, blue: 0.36)
+            VStack(spacing: 22) {
+                Text("OUEST")
+                    .font(.system(size: 30, weight: .semibold))
+                    .tracking(9)
+                Image(systemName: "globe.europe.africa.fill")
+                    .font(.system(size: 96))
+                Text("PASSPORT")
+                    .font(.system(size: 26, weight: .bold))
+                    .tracking(6)
+            }
+            .foregroundStyle(Color(red: 0.93, green: 0.78, blue: 0.42))
+        }
+    }
+}
+
+private struct TagArtwork: View {
+    let tripName: String
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.97, green: 0.95, blue: 0.90)
+            VStack(spacing: 0) {
+                ZStack {
+                    Color(red: 0.15, green: 0.39, blue: 0.92)
+                    Text("OUEST")
+                        .font(.system(size: 22, weight: .bold))
+                        .tracking(7)
+                        .foregroundStyle(.white)
+                }
+                .frame(height: 64)
+                Spacer()
+                Text(tripName)
+                    .font(.custom("Fraunces", size: 44))
+                    .fontWeight(.bold)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.5)
+                    .foregroundStyle(Color(red: 0.08, green: 0.10, blue: 0.18))
+                    .padding(.horizontal, 18)
+                Spacer()
+                Rectangle()
+                    .frame(width: 150, height: 2)
+                    .opacity(0.25)
+                    .padding(.bottom, 28)
+            }
+        }
+    }
+}
+
+private struct StickerArtwork: View {
+    let destination: String
+
+    var body: some View {
+        ZStack {
+            Color.white
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .stroke(Color(red: 0.15, green: 0.39, blue: 0.92), lineWidth: 10)
+                .padding(14)
+            VStack(spacing: 10) {
+                Image(systemName: "airplane.departure")
+                    .font(.system(size: 54, weight: .semibold))
+                Text(destination.uppercased())
+                    .font(.system(size: 48, weight: .heavy))
+                    .tracking(3)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.4)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 40)
+            }
+            .foregroundStyle(Color(red: 0.11, green: 0.26, blue: 0.68))
+        }
+    }
+}
+
+private struct StickerMask: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 30, style: .continuous)
+            .padding(14)
     }
 }
