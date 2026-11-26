@@ -20,16 +20,18 @@ struct PackingSuitcaseView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motion = SuitcaseMotion()
 
-    /// What the scene reacts to: the packed items by category, and whether
-    /// the list is complete.
+    /// What the scene reacts to: the packed items (title and category pick
+    /// the prop), and whether the list is complete.
     private struct Snapshot: Equatable {
-        var packed: [UUID: PackingCategory]
+        var packed: [UUID: PackedItem]
         var isEverythingPacked: Bool
     }
 
     private var snapshot: Snapshot {
-        var packed: [UUID: PackingCategory] = [:]
-        for item in items where item.isPacked { packed[item.id] = item.category }
+        var packed: [UUID: PackedItem] = [:]
+        for item in items where item.isPacked {
+            packed[item.id] = PackedItem(title: item.title, category: item.category)
+        }
         return Snapshot(packed: packed, isEverythingPacked: !items.isEmpty && packed.count == items.count)
     }
 
@@ -48,6 +50,12 @@ struct PackingSuitcaseView: View {
         }
         .accessibilityHidden(true)
     }
+}
+
+/// The parts of a packed item the scene needs to pick its prop.
+struct PackedItem: Equatable {
+    let title: String
+    let category: PackingCategory
 }
 
 // MARK: - Motion
@@ -86,7 +94,7 @@ final class SuitcaseMotion {
 
     private struct Queued {
         let id: UUID
-        let category: PackingCategory
+        let item: PackedItem
         let releaseAt: Float
     }
 
@@ -94,7 +102,7 @@ final class SuitcaseMotion {
     private var leaving: [Leaving] = []
     private var queued: [Queued] = []
     /// Applied once the scene exists; the first sync usually beats it.
-    private var pendingSync: (packed: [UUID: PackingCategory], isEverythingPacked: Bool)?
+    private var pendingSync: (packed: [UUID: PackedItem], isEverythingPacked: Bool)?
     private var variants = 0
 
     private var isEverythingPacked = false
@@ -131,7 +139,7 @@ final class SuitcaseMotion {
     }
 
     /// Diffs the packed set against the props in the case (and the queue).
-    func sync(packed: [UUID: PackingCategory], isEverythingPacked: Bool) {
+    func sync(packed: [UUID: PackedItem], isEverythingPacked: Bool) {
         guard root != nil else {
             pendingSync = (packed, isEverythingPacked)
             return
@@ -142,12 +150,12 @@ final class SuitcaseMotion {
         queued.removeAll { packed[$0.id] == nil }
 
         var added = 0
-        for (id, category) in packed.sorted(by: { $0.key.uuidString < $1.key.uuidString })
+        for (id, item) in packed.sorted(by: { $0.key.uuidString < $1.key.uuidString })
         where props[id] == nil && !queued.contains(where: { $0.id == id }) {
             if reduceMotion {
-                add(id, category: category, inPlace: true)
+                add(id, item: item, inPlace: true)
             } else {
-                queued.append(Queued(id: id, category: category, releaseAt: time + Float(added) * Self.pourInterval))
+                queued.append(Queued(id: id, item: item, releaseAt: time + Float(added) * Self.pourInterval))
             }
             added += 1
         }
@@ -160,9 +168,10 @@ final class SuitcaseMotion {
 
     // MARK: Adds and removals
 
-    private func add(_ id: UUID, category: PackingCategory, inPlace: Bool) {
+    private func add(_ id: UUID, item: PackedItem, inPlace: Bool) {
         guard let root, let materials else { return }
-        let entity = PackingSuitcaseScene.prop(for: category, variant: variants, materials: materials)
+        let kind = PackingSuitcaseScene.Prop.matching(title: item.title, category: item.category)
+        let entity = PackingSuitcaseScene.prop(for: kind, variant: variants, materials: materials)
         variants += 1
         if let lightSource {
             PackingSuitcaseScene.receiveLight(entity, from: lightSource)
@@ -180,19 +189,23 @@ final class SuitcaseMotion {
             let z = Float.random(in: -d * 0.30 ... d * 0.30)
             entity.position = [x, PackingSuitcaseScene.dropHeight, z]
             // Trainers keep their toes toward the camera so they read as shoes.
-            let yaw: Float = category == .essentials ? 0.35 : .pi
-            let tumble: Float = category == .essentials ? 1.2 : 3
+            let yaw: Float = kind == .trainers ? 0.35 : .pi
+            let tumble: Float = kind == .trainers ? 1.2 : 3
             entity.orientation = simd_quatf(angle: Float.random(in: -yaw ... yaw), axis: [0, 1, 0])
                 * simd_quatf(angle: Float.random(in: -0.25...0.25), axis: [1, 0, 0])
             entity.components.set(PhysicsMotionComponent(
                 linearVelocity: [Float.random(in: -0.08...0.08), 0, Float.random(in: -0.06...0.06)],
                 angularVelocity: SIMD3<Float>.random(in: -tumble...tumble)
             ))
-            entity.components.set(PhysicsBodyComponent(
+            var body = PhysicsBodyComponent(
                 massProperties: .init(mass: 0.12),
                 material: PackingSuitcaseScene.propPhysics(),
                 mode: .dynamic
-            ))
+            )
+            // Spin bleeds off quickly so props settle flat instead of
+            // teetering up on an end.
+            body.angularDamping = 4
+            entity.components.set(body)
         }
         root.addChild(entity)
         props[id] = Prop(entity: entity, born: time, lastPosition: entity.position, simulated: !inPlace)
@@ -262,8 +275,8 @@ final class SuitcaseMotion {
         let due = queued.filter { $0.releaseAt <= time }
         guard !due.isEmpty else { return }
         queued.removeAll { $0.releaseAt <= time }
-        for item in due {
-            add(item.id, category: item.category, inPlace: reduceMotion)
+        for queued in due {
+            add(queued.id, item: queued.item, inPlace: reduceMotion)
         }
     }
 

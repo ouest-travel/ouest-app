@@ -218,18 +218,24 @@ enum PackingSuitcaseScene {
         let x = width / 2
         let y = height * 0.55
 
-        // Two tubes in their sockets, and the grip bar across their ends.
-        for z: Float in [-0.045, 0.045] {
-            let socket = ModelEntity(mesh: .generateBox(width: 0.008, height: 0.014, depth: 0.014, cornerRadius: 0.003), materials: [dark])
+        // Two brushed-steel tubes, each in two telescoping stages, out of
+        // their sockets, and a grip bar wider than the tube spacing.
+        let alongX = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+        for z: Float in [-0.042, 0.042] {
+            let socket = ModelEntity(mesh: .generateBox(width: 0.008, height: 0.015, depth: 0.015, cornerRadius: 0.003), materials: [dark])
             socket.position = [x + 0.003, y, z]
             handle.addChild(socket)
-            let tube = ModelEntity(mesh: .generateCylinder(height: 0.028, radius: 0.0038), materials: [metal])
-            tube.position = [x + 0.019, y, z]
-            tube.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
-            handle.addChild(tube)
+            let outer = ModelEntity(mesh: .generateCylinder(height: 0.016, radius: 0.0048), materials: [metal])
+            outer.position = [x + 0.014, y, z]
+            outer.orientation = alongX
+            handle.addChild(outer)
+            let inner = ModelEntity(mesh: .generateCylinder(height: 0.018, radius: 0.0036), materials: [metal])
+            inner.position = [x + 0.03, y, z]
+            inner.orientation = alongX
+            handle.addChild(inner)
         }
-        let grip = ModelEntity(mesh: .generateBox(width: 0.013, height: 0.012, depth: 0.112, cornerRadius: 0.005), materials: [dark])
-        grip.position = [x + 0.037, y, 0]
+        let grip = ModelEntity(mesh: .generateBox(width: 0.014, height: 0.013, depth: 0.118, cornerRadius: 0.0055), materials: [dark])
+        grip.position = [x + 0.042, y, 0]
         handle.addChild(grip)
 
         let name = tripName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -245,7 +251,7 @@ enum PackingSuitcaseScene {
         // facing +z with the strap above, then tilted back and turned
         // toward the front.
         let tag = Entity()
-        tag.position = [x + 0.046, y + 0.014, 0.05]
+        tag.position = [x + 0.05, y + 0.014, 0.052]
         tag.orientation = simd_quatf(angle: 0.6, axis: [0, 1, 0]) * simd_quatf(angle: -0.8, axis: [1, 0, 0])
         let strap = ModelEntity(
             mesh: .generateBox(width: 0.004, height: 0.02, depth: 0.0012, cornerRadius: 0.0005),
@@ -274,24 +280,27 @@ enum PackingSuitcaseScene {
         let hub = materials.plastic(tint: UIColor(white: 0.62, alpha: 1), roughness: 0.4)
         let x = -width / 2
         let sideways = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])   // cylinder axis along z
+        let wheelRadius: Float = 0.014
 
-        for y: Float in [0.022, height - 0.022] {
-            for z: Float in [-depth / 2 + 0.026, depth / 2 - 0.026] {
-                let housing = ModelEntity(mesh: .generateBox(width: 0.02, height: 0.02, depth: 0.018, cornerRadius: 0.005), materials: [metal])
-                housing.position = [x - 0.009, y, z]
+        for y: Float in [0.024, height - 0.024] {
+            for z: Float in [-depth / 2 + 0.028, depth / 2 - 0.028] {
+                // A short fork housing on the corner; the wheel pair sits
+                // just outside it, about one radius from the shell.
+                let housing = ModelEntity(mesh: .generateBox(width: 0.014, height: 0.03, depth: 0.03, cornerRadius: 0.005), materials: [metal])
+                housing.position = [x - 0.006, y, z]
                 casters.addChild(housing)
-                for side: Float in [-0.0055, 0.0055] {
-                    let wheel = ModelEntity(mesh: .generateCylinder(height: 0.0065, radius: 0.0115), materials: [rubber])
-                    wheel.position = [x - 0.025, y, z + side]
+                for side: Float in [-0.0065, 0.0065] {
+                    let wheel = ModelEntity(mesh: .generateCylinder(height: 0.009, radius: wheelRadius), materials: [rubber])
+                    wheel.position = [x - 0.019, y, z + side]
                     wheel.orientation = sideways
                     casters.addChild(wheel)
-                    let cap = ModelEntity(mesh: .generateCylinder(height: 0.007, radius: 0.0055), materials: [hub])
+                    let cap = ModelEntity(mesh: .generateCylinder(height: 0.0095, radius: 0.0065), materials: [hub])
                     cap.position = wheel.position
                     cap.orientation = sideways
                     casters.addChild(cap)
                 }
-                let axle = ModelEntity(mesh: .generateCylinder(height: 0.02, radius: 0.0025), materials: [hub])
-                axle.position = [x - 0.025, y, z]
+                let axle = ModelEntity(mesh: .generateCylinder(height: 0.024, radius: 0.003), materials: [hub])
+                axle.position = [x - 0.019, y, z]
                 axle.orientation = sideways
                 casters.addChild(axle)
             }
@@ -373,11 +382,44 @@ enum PackingSuitcaseScene {
 
     // MARK: Props
 
-    /// One prop per category, sized to pile a dozen or two into the case.
-    /// All of them are flat-bottomed so they settle rather than roll.
-    /// `variant` picks between tint options. Colours are albedos, not UI
-    /// tokens, so they are literals.
-    static func prop(for category: PackingCategory, variant: Int, materials: SuitcaseMaterials) -> ModelEntity {
+    /// The shapes a packing item can turn into.
+    enum Prop {
+        case trainers, bottle, pills, wallet, passport, charger, washBag, shirt, box
+
+        /// Picks a prop from the item's title first, then its category.
+        /// Keywords are matched case-insensitively as substrings; the first
+        /// rule that hits wins, so "water bottle" lands before "water".
+        static func matching(title: String, category: PackingCategory) -> Prop {
+            let rules: [(Prop, [String])] = [
+                (.trainers, ["shoe", "trainer", "sneaker", "boot", "sandal", "heel"]),
+                (.bottle, ["bottle", "water"]),
+                (.pills, ["medication", "medicine", "pill", "tablet", "vitamin"]),
+                (.wallet, ["wallet", "card", "purse"]),
+                (.passport, ["passport", "document", "ticket", "visa"]),
+                (.charger, ["charger", "cable", "adapter", "plug", "headphone", "airpod", "laptop", "phone", "power bank"]),
+                (.washBag, ["sunscreen", "toothbrush", "toothpaste", "shampoo", "razor", "deodorant", "makeup", "skincare"]),
+                (.shirt, ["jacket", "shirt", "jeans", "trouser", "dress", "jumper", "sweater", "sock", "underwear", "pyjama", "swim"])
+            ]
+            let lowered = title.lowercased()
+            if let hit = rules.first(where: { _, keywords in keywords.contains { lowered.contains($0) } }) {
+                return hit.0
+            }
+            switch category {
+            case .essentials: return .wallet
+            case .clothing: return .shirt
+            case .toiletries: return .washBag
+            case .tech: return .charger
+            case .documents: return .passport
+            case .other: return .box
+            }
+        }
+    }
+
+    /// Builds a prop, sized to pile a dozen or two into the case. All of
+    /// them are flat-bottomed so they settle rather than roll. `variant`
+    /// picks between tint options. Colours are albedos, not UI tokens, so
+    /// they are literals.
+    static func prop(for kind: Prop, variant: Int, materials: SuitcaseMaterials) -> ModelEntity {
         func rounded(_ size: SIMD3<Float>, _ radius: Float, _ material: PhysicallyBasedMaterial) -> ModelEntity {
             ModelEntity(mesh: .generateBox(width: size.x, height: size.y, depth: size.z, cornerRadius: radius), materials: [material])
         }
@@ -390,8 +432,8 @@ enum PackingSuitcaseScene {
 
         let entity: ModelEntity
         let shape: ShapeResource
-        switch category {
-        case .clothing:
+        switch kind {
+        case .shirt:
             // A folded shirt: a soft slab, a V collar at the back edge and
             // a sleeve fold down one side.
             let tints = [
@@ -408,7 +450,7 @@ enum PackingSuitcaseScene {
             entity.addChild(part([0.013, 0.0022, 0.0028], 0.001, seam, at: [0.0045, size.y / 2, -0.014], turned: -0.6))
             entity.addChild(part([0.0024, 0.0016, 0.034], 0.0008, seam, at: [-0.017, size.y / 2, 0.003]))
             shape = .generateBox(size: size)
-        case .toiletries:
+        case .washBag:
             // A wash bag with a zip along the top.
             let size: SIMD3<Float> = [0.052, 0.03, 0.032]
             let tint = UIColor(red: 0.36, green: 0.72, blue: 0.64, alpha: 1)
@@ -417,7 +459,7 @@ enum PackingSuitcaseScene {
             entity.addChild(part([0.044, 0.0032, 0.0036], 0.0012, zip, at: [0, size.y / 2 - 0.0004, 0]))
             entity.addChild(part([0.006, 0.0022, 0.0028], 0.0008, zip, at: [0.024, size.y / 2 - 0.001, 0.0035]))
             shape = .generateBox(size: size)
-        case .documents:
+        case .passport:
             // A passport: leather booklet with a raised spine and a foil cover.
             let size: SIMD3<Float> = [0.037, 0.0062, 0.051]
             let navy = UIColor(red: 0.10, green: 0.14, blue: 0.36, alpha: 1)
@@ -434,7 +476,7 @@ enum PackingSuitcaseScene {
                 entity.addChild(face)
             }
             shape = .generateBox(size: size)
-        case .tech:
+        case .charger:
             // A charger brick with a loop of cable beside it.
             let size: SIMD3<Float> = [0.03, 0.019, 0.03]
             entity = rounded(size, 0.005, materials.plastic(tint: UIColor(white: 0.94, alpha: 1), roughness: 0.45))
@@ -447,7 +489,7 @@ enum PackingSuitcaseScene {
                 entity.addChild(cable)
             }
             shape = .generateBox(size: [0.056, size.y, 0.03]).offsetBy(translation: [0.013, 0, 0])
-        case .essentials:
+        case .trainers:
             // A pair of trainers side by side, toes toward +z (the camera).
             // Each shoe: a pale rubber wedge sole with a rounded toe, an
             // upper that tapers to the toe box and rises into a heel
@@ -490,11 +532,53 @@ enum PackingSuitcaseScene {
             right.position = [0.027, 0, 0]
             entity.addChild(right)
             shape = .generateBox(size: [0.052, 0.03, 0.056]).offsetBy(translation: [0.0135, 0.012, 0])
-        case .other:
+        case .box:
             // A small cardboard box with a strip of tape.
             let size: SIMD3<Float> = [0.036, 0.034, 0.036]
             entity = rounded(size, 0.002, materials.cardboard())
             entity.addChild(part([0.0368, 0.0006, 0.009], 0.0002, materials.plastic(tint: UIColor(red: 0.90, green: 0.80, blue: 0.62, alpha: 1), roughness: 0.4), at: [0, size.y / 2, 0]))
+            shape = .generateBox(size: size)
+        case .bottle:
+            // A water bottle lying on its side along x: body, rounded
+            // shoulder, neck and a contrasting cap. The box collider keeps
+            // it from rolling.
+            let body = materials.plastic(tint: UIColor(red: 0.49, green: 0.76, blue: 0.96, alpha: 1), roughness: 0.3, clearcoat: 0.7)
+            let cap = materials.plastic(tint: UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1), roughness: 0.4)
+            let onSide = simd_quatf(angle: -.pi / 2, axis: [0, 0, 1])   // cylinder axis along +x
+            let radius: Float = 0.013
+            entity = ModelEntity()
+            func tube(_ height: Float, _ r: Float, _ material: PhysicallyBasedMaterial, at x: Float) -> ModelEntity {
+                let piece = ModelEntity(mesh: .generateCylinder(height: height, radius: r), materials: [material])
+                piece.position = [x, 0, 0]
+                piece.orientation = onSide
+                return piece
+            }
+            entity.addChild(tube(0.05, radius, body, at: 0))
+            let shoulder = ModelEntity(mesh: .generateSphere(radius: radius), materials: [body])
+            shoulder.position = [0.025, 0, 0]
+            entity.addChild(shoulder)
+            entity.addChild(tube(0.012, 0.007, body, at: 0.036))
+            entity.addChild(tube(0.011, 0.0085, cap, at: 0.0465))
+            shape = .generateBox(size: [0.077, radius * 2, radius * 2]).offsetBy(translation: [0.0135, 0, 0])
+        case .pills:
+            // A short amber pill bottle with a white cap, standing up.
+            let amber = materials.plastic(tint: UIColor(red: 0.85, green: 0.55, blue: 0.16, alpha: 1), roughness: 0.3, clearcoat: 0.6)
+            let white = materials.plastic(tint: UIColor(white: 0.95, alpha: 1), roughness: 0.5)
+            entity = ModelEntity(mesh: .generateCylinder(height: 0.03, radius: 0.012), materials: [amber])
+            let lid = ModelEntity(mesh: .generateCylinder(height: 0.009, radius: 0.0125), materials: [white])
+            lid.position = [0, 0.0195, 0]
+            entity.addChild(lid)
+            shape = .generateBox(size: [0.025, 0.039, 0.025]).offsetBy(translation: [0, 0.0045, 0])
+        case .wallet:
+            // A bifold wallet: slim leather slab with a fold line and a
+            // card peeking out of one side.
+            let size: SIMD3<Float> = [0.05, 0.011, 0.038]
+            let leather = materials.leather(tint: UIColor(red: 0.36, green: 0.22, blue: 0.14, alpha: 1), tiling: 3)
+            entity = rounded(size, 0.0025, leather)
+            let fold = materials.leather(tint: UIColor(red: 0.24, green: 0.14, blue: 0.09, alpha: 1), tiling: 3)
+            entity.addChild(part([0.0016, 0.0012, size.z], 0.0005, fold, at: [0, size.y / 2, 0]))
+            let card = materials.plastic(tint: UIColor(red: 0.62, green: 0.82, blue: 0.95, alpha: 1), roughness: 0.4)
+            entity.addChild(part([0.028, 0.0012, 0.014], 0.0005, card, at: [0.004, 0.002, size.z / 2 + 0.002]))
             shape = .generateBox(size: size)
         }
         entity.components.set(CollisionComponent(shapes: [shape]))
@@ -592,8 +676,8 @@ final class SuitcaseMaterials {
         make(tint: tint, normal: "Leather_Normal", roughness: "Leather_Roughness", roughnessScale: 0.9, metallic: 0, tiling: tiling, clearcoat: 0.2)
     }
 
-    func plastic(tint: UIColor, roughness: Float, tiling: Float = 3) -> PhysicallyBasedMaterial {
-        make(tint: tint, normal: "Plastic_Normal", roughness: "Plastic_Roughness", roughnessScale: roughness, metallic: 0, tiling: tiling)
+    func plastic(tint: UIColor, roughness: Float, tiling: Float = 3, clearcoat: Float = 0) -> PhysicallyBasedMaterial {
+        make(tint: tint, normal: "Plastic_Normal", roughness: "Plastic_Roughness", roughnessScale: roughness, metallic: 0, tiling: tiling, clearcoat: clearcoat)
     }
 
     func cardboard() -> PhysicallyBasedMaterial {
