@@ -172,18 +172,21 @@ final class SuitcaseMotion {
             entity.position = slot(props.count)
             entity.orientation = simd_quatf(angle: Float(props.count % 5) * 0.4 - 0.8, axis: [0, 1, 0])
         } else {
-            // Released above the case, drifting toward the middle with a
-            // little tumble. Biased toward the back so the front wall hides
-            // less of the pile.
+            // Released above a random spot across the whole floor with a
+            // little drift and tumble, so a dozen props spread into one or
+            // two layers rather than heaping up under the lid.
             let w = PackingSuitcaseScene.width, d = PackingSuitcaseScene.depth
-            let x = Float.random(in: -w * 0.32 ... w * 0.32)
-            let z = Float.random(in: -d * 0.32 ... d * 0.16)
+            let x = Float.random(in: -w * 0.36 ... w * 0.36)
+            let z = Float.random(in: -d * 0.30 ... d * 0.30)
             entity.position = [x, PackingSuitcaseScene.dropHeight, z]
-            entity.orientation = simd_quatf(angle: Float.random(in: -.pi ... .pi), axis: [0, 1, 0])
+            // Trainers keep their toes toward the camera so they read as shoes.
+            let yaw: Float = category == .essentials ? 0.35 : .pi
+            let tumble: Float = category == .essentials ? 1.2 : 3
+            entity.orientation = simd_quatf(angle: Float.random(in: -yaw ... yaw), axis: [0, 1, 0])
                 * simd_quatf(angle: Float.random(in: -0.25...0.25), axis: [1, 0, 0])
             entity.components.set(PhysicsMotionComponent(
-                linearVelocity: [-x * 1.2 + Float.random(in: -0.08...0.08), 0, -z * 1.0 + Float.random(in: -0.06...0.06)],
-                angularVelocity: SIMD3<Float>.random(in: -3...3)
+                linearVelocity: [Float.random(in: -0.08...0.08), 0, Float.random(in: -0.06...0.06)],
+                angularVelocity: SIMD3<Float>.random(in: -tumble...tumble)
             ))
             entity.components.set(PhysicsBodyComponent(
                 massProperties: .init(mass: 0.12),
@@ -357,7 +360,22 @@ final class SuitcaseMotion {
             lidClosed = false
         }
         applyLid()
+        tuckTallProps()
     }
+
+    /// A prop that landed on end on top of the pile can stand taller than
+    /// the shut lid. The case is opaque, so while the lid is nearly shut
+    /// anything that high is simply hidden, and shown again as it opens.
+    private func tuckTallProps() {
+        let hide = lidOpenness < 0.3
+        for prop in props.values where prop.simulated {
+            let tall = prop.entity.position.y > Self.lidClearance
+            prop.entity.components.set(OpacityComponent(opacity: hide && tall ? 0 : 1))
+        }
+    }
+
+    /// Centre height above which a prop's top can reach the lid lining.
+    private static let lidClearance: Float = 0.10
 
     private func applyLid() {
         lidPivot?.orientation = simd_quatf(angle: lidOpenness * PackingSuitcaseScene.lidOpenAngle, axis: [1, 0, 0])

@@ -68,6 +68,7 @@ enum PackingSuitcaseScene {
         root.components.set(simulation)
 
         root.addChild(buildBase(materials))
+        root.addChild(buildCasters(materials))
         root.addChild(await buildTag(tripName: tripName, materials))
 
         let lidPivot = Entity()
@@ -207,22 +208,29 @@ enum PackingSuitcaseScene {
         return lid
     }
 
-    /// A handle on the right-hand end of the shell with a luggage tag
-    /// hanging from it, turned a little toward the camera.
+    /// The retracted telescoping handle on the right-hand end of the shell
+    /// (the case lies on its back, so the handle end points +x) with a
+    /// luggage tag hanging from its grip, turned a little toward the camera.
     private static func buildTag(tripName: String, _ materials: SuitcaseMaterials) async -> Entity {
         let handle = Entity()
         let metal = materials.steel(tiling: 1)
+        let dark = materials.plastic(tint: UIColor(white: 0.2, alpha: 1), roughness: 0.55)
         let x = width / 2
-        let y = height - 0.016
+        let y = height * 0.55
 
-        let grip = ModelEntity(mesh: .generateBox(width: 0.006, height: 0.006, depth: 0.07, cornerRadius: 0.0028), materials: [metal])
-        grip.position = [x + 0.011, y, 0]
-        handle.addChild(grip)
-        for z: Float in [-0.03, 0.03] {
-            let post = ModelEntity(mesh: .generateBox(width: 0.013, height: 0.005, depth: 0.005, cornerRadius: 0.002), materials: [metal])
-            post.position = [x + 0.0055, y, z]
-            handle.addChild(post)
+        // Two tubes in their sockets, and the grip bar across their ends.
+        for z: Float in [-0.045, 0.045] {
+            let socket = ModelEntity(mesh: .generateBox(width: 0.008, height: 0.014, depth: 0.014, cornerRadius: 0.003), materials: [dark])
+            socket.position = [x + 0.003, y, z]
+            handle.addChild(socket)
+            let tube = ModelEntity(mesh: .generateCylinder(height: 0.028, radius: 0.0038), materials: [metal])
+            tube.position = [x + 0.019, y, z]
+            tube.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+            handle.addChild(tube)
         }
+        let grip = ModelEntity(mesh: .generateBox(width: 0.013, height: 0.012, depth: 0.112, cornerRadius: 0.005), materials: [dark])
+        grip.position = [x + 0.037, y, 0]
+        handle.addChild(grip)
 
         let name = tripName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let texture = try? await RealityStudio.colorTexture(
@@ -237,7 +245,7 @@ enum PackingSuitcaseScene {
         // facing +z with the strap above, then tilted back and turned
         // toward the front.
         let tag = Entity()
-        tag.position = [x + 0.034, y - 0.024, 0.04]
+        tag.position = [x + 0.046, y + 0.014, 0.05]
         tag.orientation = simd_quatf(angle: 0.6, axis: [0, 1, 0]) * simd_quatf(angle: -0.8, axis: [1, 0, 0])
         let strap = ModelEntity(
             mesh: .generateBox(width: 0.004, height: 0.02, depth: 0.0012, cornerRadius: 0.0005),
@@ -255,6 +263,40 @@ enum PackingSuitcaseScene {
         tag.addChild(print)
         handle.addChild(tag)
         return handle
+    }
+
+    /// Four double-wheel spinner casters on the corners of the left-hand
+    /// end: the case's bottom while it lies on its back. Decoration only.
+    private static func buildCasters(_ materials: SuitcaseMaterials) -> Entity {
+        let casters = Entity()
+        let metal = materials.steel(tiling: 1)
+        let rubber = materials.plastic(tint: UIColor(white: 0.13, alpha: 1), roughness: 0.75)
+        let hub = materials.plastic(tint: UIColor(white: 0.62, alpha: 1), roughness: 0.4)
+        let x = -width / 2
+        let sideways = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])   // cylinder axis along z
+
+        for y: Float in [0.022, height - 0.022] {
+            for z: Float in [-depth / 2 + 0.026, depth / 2 - 0.026] {
+                let housing = ModelEntity(mesh: .generateBox(width: 0.02, height: 0.02, depth: 0.018, cornerRadius: 0.005), materials: [metal])
+                housing.position = [x - 0.009, y, z]
+                casters.addChild(housing)
+                for side: Float in [-0.0055, 0.0055] {
+                    let wheel = ModelEntity(mesh: .generateCylinder(height: 0.0065, radius: 0.0115), materials: [rubber])
+                    wheel.position = [x - 0.025, y, z + side]
+                    wheel.orientation = sideways
+                    casters.addChild(wheel)
+                    let cap = ModelEntity(mesh: .generateCylinder(height: 0.007, radius: 0.0055), materials: [hub])
+                    cap.position = wheel.position
+                    cap.orientation = sideways
+                    casters.addChild(cap)
+                }
+                let axle = ModelEntity(mesh: .generateCylinder(height: 0.02, radius: 0.0025), materials: [hub])
+                axle.position = [x - 0.025, y, z]
+                axle.orientation = sideways
+                casters.addChild(axle)
+            }
+        }
+        return casters
     }
 
     /// A panel in the XY plane facing +Z whose surface rises and falls in
@@ -406,18 +448,48 @@ enum PackingSuitcaseScene {
             }
             shape = .generateBox(size: [0.056, size.y, 0.03]).offsetBy(translation: [0.013, 0, 0])
         case .essentials:
-            // A pair of trainers, side by side.
-            let sole = materials.plastic(tint: UIColor(white: 0.25, alpha: 1), roughness: 0.8)
-            let upper = materials.fabric(tint: UIColor(red: 0.96, green: 0.95, blue: 0.92, alpha: 1))
-            let footprint: SIMD3<Float> = [0.05, 0.028, 0.046]
-            entity = rounded([0.05, 0.01, 0.021], 0.004, sole)
-            let right = part([0.05, 0.01, 0.021], 0.004, sole, at: [0, 0, 0.024])
-            for shoe in [entity, right] {
-                shoe.addChild(part([0.038, 0.015, 0.019], 0.006, upper, at: [-0.005, 0.012, 0]))
-                shoe.addChild(part([0.018, 0.009, 0.019], 0.0045, upper, at: [0.015, 0.009, 0]))
+            // A pair of trainers side by side, toes toward +z (the camera).
+            // Each shoe: a pale rubber wedge sole with a rounded toe, an
+            // upper that tapers to the toe box and rises into a heel
+            // counter, a lace panel with eyelets, and a blue side stripe.
+            let rubber = materials.plastic(tint: UIColor(red: 0.90, green: 0.89, blue: 0.85, alpha: 1), roughness: 0.85)
+            let upper = materials.fabric(tint: UIColor(red: 0.97, green: 0.96, blue: 0.93, alpha: 1))
+            let panel = materials.fabric(tint: UIColor(red: 0.84, green: 0.85, blue: 0.86, alpha: 1))
+            let eyelet = materials.plastic(tint: UIColor(white: 0.18, alpha: 1), roughness: 0.5)
+            let stripe = materials.plastic(tint: UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1), roughness: 0.6)
+            let soleHeight: Float = 0.009
+
+            func trainer() -> ModelEntity {
+                let shoe = rounded([0.022, soleHeight, 0.052], 0.0042, rubber)
+                let toeRound = ModelEntity(mesh: .generateCylinder(height: soleHeight, radius: 0.011), materials: [rubber])
+                toeRound.position = [0, 0, 0.016]
+                shoe.addChild(toeRound)
+                // Upper: body, lower toe box, taller heel counter.
+                shoe.addChild(part([0.018, 0.016, 0.034], 0.006, upper, at: [0, soleHeight / 2 + 0.008, -0.004]))
+                shoe.addChild(part([0.017, 0.011, 0.02], 0.0055, upper, at: [0, soleHeight / 2 + 0.0055, 0.015]))
+                shoe.addChild(part([0.018, 0.021, 0.011], 0.0045, upper, at: [0, soleHeight / 2 + 0.0105, -0.018]))
+                // Lace panel with three pairs of eyelets.
+                let top = soleHeight / 2 + 0.016
+                shoe.addChild(part([0.01, 0.0025, 0.02], 0.001, panel, at: [0, top, 0.002]))
+                for z: Float in [-0.005, 0.002, 0.009] {
+                    for x: Float in [-0.0035, 0.0035] {
+                        let dot = ModelEntity(mesh: .generateSphere(radius: 0.0012), materials: [eyelet])
+                        dot.position = [x, top + 0.0012, z]
+                        shoe.addChild(dot)
+                    }
+                }
+                // Side stripe on both faces, rising toward the heel.
+                for x: Float in [-0.0095, 0.0095] {
+                    shoe.addChild(part([0.0015, 0.0045, 0.022], 0.0007, stripe, at: [x, soleHeight / 2 + 0.0075, -0.004], turned: 0.32, axis: [1, 0, 0]))
+                }
+                return shoe
             }
+
+            entity = trainer()
+            let right = trainer()
+            right.position = [0.027, 0, 0]
             entity.addChild(right)
-            shape = .generateBox(size: footprint).offsetBy(translation: [0, 0.009, 0.012])
+            shape = .generateBox(size: [0.052, 0.03, 0.056]).offsetBy(translation: [0.0135, 0.012, 0])
         case .other:
             // A small cardboard box with a strip of tape.
             let size: SIMD3<Float> = [0.036, 0.034, 0.036]
@@ -432,7 +504,7 @@ enum PackingSuitcaseScene {
 
     /// Props are modelled at real-world size and shown larger than life so
     /// they read at phone size; a dozen still fit in two layers.
-    static let propScale: Float = 1.3
+    static let propScale: Float = 1.2
 
     static func propPhysics() -> PhysicsMaterialResource {
         .generate(staticFriction: 1.0, dynamicFriction: 0.9, restitution: 0.22)
