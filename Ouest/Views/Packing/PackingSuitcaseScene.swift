@@ -60,7 +60,7 @@ enum PackingSuitcaseScene {
         key.look(at: .zero, from: [-0.35, 0.9, 0.55], relativeTo: nil)
         content.add(key)
 
-        let materials = await SuitcaseMaterials.load()
+        let materials = await SuitcaseMaterials.load(tripName: tripName)
 
         let root = Entity()
         var simulation = PhysicsSimulationComponent()
@@ -384,7 +384,8 @@ enum PackingSuitcaseScene {
 
     /// The shapes a packing item can turn into.
     enum Prop {
-        case trainers, bottle, pills, wallet, passport, charger, washBag, shirt, box
+        case trainers, bottle, pills, wallet, passport, boardingPass, charger, adapter, earbuds, washBag, shirt, box
+        case glassesCase, camera, book, umbrella
 
         /// Picks a prop from the item's title first, then its category.
         /// Keywords are matched case-insensitively as substrings; the first
@@ -395,8 +396,15 @@ enum PackingSuitcaseScene {
                 (.bottle, ["bottle", "water"]),
                 (.pills, ["medication", "medicine", "pill", "tablet", "vitamin"]),
                 (.wallet, ["wallet", "card", "purse"]),
-                (.passport, ["passport", "document", "ticket", "visa"]),
-                (.charger, ["charger", "cable", "adapter", "plug", "headphone", "airpod", "laptop", "phone", "power bank"]),
+                (.boardingPass, ["ticket", "booking", "boarding", "itinerary", "reservation"]),
+                (.passport, ["passport", "document", "visa"]),
+                (.adapter, ["adapter", "adaptor", "plug", "converter"]),
+                (.earbuds, ["headphone", "earbud", "airpod", "earphone"]),
+                (.charger, ["charger", "cable", "laptop", "phone", "power bank"]),
+                (.glassesCase, ["sunglasses", "glasses", "shades", "specs"]),
+                (.camera, ["camera", "gopro", "lens", "film"]),
+                (.book, ["book", "kindle", "novel", "reading", "guidebook", "notebook", "journal"]),
+                (.umbrella, ["umbrella", "brolly", "rain"]),
                 (.washBag, ["sunscreen", "toothbrush", "toothpaste", "shampoo", "razor", "deodorant", "makeup", "skincare"]),
                 (.shirt, ["jacket", "shirt", "jeans", "trouser", "dress", "jumper", "sweater", "sock", "underwear", "pyjama", "swim"])
             ]
@@ -580,15 +588,118 @@ enum PackingSuitcaseScene {
             let card = materials.plastic(tint: UIColor(red: 0.62, green: 0.82, blue: 0.95, alpha: 1), roughness: 0.4)
             entity.addChild(part([0.028, 0.0012, 0.014], 0.0005, card, at: [0.004, 0.002, size.z / 2 + 0.002]))
             shape = .generateBox(size: size)
+        case .boardingPass:
+            // A boarding pass: thin cream card with the printed face baked
+            // on top. The collider is a little thicker than the card so
+            // the physics never tunnels through it.
+            let size: SIMD3<Float> = [0.07, 0.0012, 0.03]
+            entity = rounded(size, 0.0005, materials.plastic(tint: UIColor(red: 0.97, green: 0.95, blue: 0.90, alpha: 1), roughness: 0.6))
+            if let print = materials.boardingPass {
+                var material = materials.plastic(tint: .white, roughness: 0.6)
+                material.baseColor = .init(tint: .white, texture: .init(print))
+                material.textureCoordinateTransform = .init()
+                let face = ModelEntity(mesh: .generatePlane(width: size.x - 0.002, height: size.z - 0.002), materials: [material])
+                face.position = [0, size.y / 2 + 0.0002, 0]
+                face.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+                entity.addChild(face)
+            }
+            shape = .generateBox(size: [size.x, 0.004, size.z])
+        case .adapter:
+            // A travel adapter: white cube, two flat prongs on the front
+            // face, a blue LED on top.
+            let size: SIMD3<Float> = [0.034, 0.034, 0.034]
+            entity = rounded(size, 0.006, materials.plastic(tint: UIColor(white: 0.95, alpha: 1), roughness: 0.45))
+            let prong = materials.plastic(tint: UIColor(white: 0.22, alpha: 1), roughness: 0.4)
+            for x: Float in [-0.007, 0.007] {
+                entity.addChild(part([0.0022, 0.011, 0.007], 0.0005, prong, at: [x, 0.002, size.z / 2 + 0.0035]))
+            }
+            let led = ModelEntity(mesh: .generateSphere(radius: 0.0018), materials: [materials.plastic(tint: UIColor(red: 0.25, green: 0.55, blue: 1, alpha: 1), roughness: 0.2, clearcoat: 0.8)])
+            led.position = [0.009, size.y / 2, -0.008]
+            entity.addChild(led)
+            shape = .generateBox(size: size)
+        case .earbuds:
+            // An earbud case: white pill-shaped box with a dark seam
+            // around its middle and a hinge bump at the back.
+            let size: SIMD3<Float> = [0.045, 0.022, 0.034]
+            let shell = materials.plastic(tint: UIColor(white: 0.96, alpha: 1), roughness: 0.35, clearcoat: 0.4)
+            entity = rounded(size, 0.0095, shell)
+            let dark = materials.plastic(tint: UIColor(white: 0.2, alpha: 1), roughness: 0.5)
+            entity.addChild(part([size.x + 0.0006, 0.0007, size.z + 0.0006], 0.0098, dark, at: [0, -0.001, 0]))
+            entity.addChild(part([0.016, 0.006, 0.004], 0.0018, dark, at: [0, -0.001, -size.z / 2 + 0.0005]))
+            shape = .generateBox(size: size)
+        case .glassesCase:
+            // A hard clamshell glasses case: black, a lighter seam around
+            // the middle and a metal hinge strip along the back.
+            let size: SIMD3<Float> = [0.06, 0.024, 0.03]
+            entity = rounded(size, 0.011, materials.plastic(tint: UIColor(white: 0.08, alpha: 1), roughness: 0.25, clearcoat: 0.5))
+            let seam = materials.plastic(tint: UIColor(white: 0.5, alpha: 1), roughness: 0.4)
+            entity.addChild(part([size.x + 0.0006, 0.0006, size.z + 0.0006], 0.0112, seam, at: [0, 0, 0]))
+            entity.addChild(part([0.04, 0.004, 0.002], 0.0008, materials.steel(tiling: 1), at: [0, 0, -size.z / 2 + 0.0004]))
+            shape = .generateBox(size: size)
+        case .camera:
+            // A compact camera: dark body, lens barrel on the front with a
+            // steel rim and black glass, a silver shutter button on top and
+            // a cream grip patch on the right.
+            let size: SIMD3<Float> = [0.04, 0.024, 0.014]
+            entity = rounded(size, 0.004, materials.plastic(tint: UIColor(white: 0.24, alpha: 1), roughness: 0.5))
+            let toFront = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])   // cylinder axis along z
+            let rim = ModelEntity(mesh: .generateCylinder(height: 0.005, radius: 0.0078), materials: [materials.steel(tiling: 1)])
+            rim.position = [-0.004, 0, size.z / 2 + 0.0025]
+            rim.orientation = toFront
+            entity.addChild(rim)
+            let glass = ModelEntity(mesh: .generateCylinder(height: 0.0016, radius: 0.006), materials: [materials.plastic(tint: UIColor(white: 0.03, alpha: 1), roughness: 0.1, clearcoat: 1)])
+            glass.position = [-0.004, 0, size.z / 2 + 0.0055]
+            glass.orientation = toFront
+            entity.addChild(glass)
+            let shutter = ModelEntity(mesh: .generateCylinder(height: 0.0016, radius: 0.0026), materials: [materials.steel(tiling: 1)])
+            shutter.position = [0.013, size.y / 2 + 0.0008, -0.002]
+            entity.addChild(shutter)
+            entity.addChild(part([0.0015, 0.018, 0.01], 0.0006, materials.plastic(tint: UIColor(red: 0.95, green: 0.92, blue: 0.84, alpha: 1), roughness: 0.7), at: [size.x / 2 + 0.0006, 0, 0.001]))
+            shape = .generateBox(size: [size.x, size.y, 0.021]).offsetBy(translation: [0, 0, 0.0035])
+        case .book:
+            // A paperback: cream page block showing on three edges, a
+            // tinted cover top and bottom, and a darker spine down the left.
+            let size: SIMD3<Float> = [0.045, 0.012, 0.065]
+            let tints = [
+                UIColor(red: 0.80, green: 0.36, blue: 0.26, alpha: 1),   // terracotta
+                UIColor(red: 0.16, green: 0.42, blue: 0.34, alpha: 1),   // forest
+                UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1)    // Ouest blue
+            ]
+            let tint = tints[variant % tints.count]
+            entity = rounded([size.x - 0.001, size.y - 0.002, size.z - 0.001], 0.0004, materials.plastic(tint: UIColor(red: 0.96, green: 0.93, blue: 0.86, alpha: 1), roughness: 0.9))
+            let cover = materials.plastic(tint: tint, roughness: 0.55)
+            entity.addChild(part([size.x, 0.0012, size.z], 0.0004, cover, at: [0, size.y / 2 - 0.0006, 0]))
+            entity.addChild(part([size.x, 0.0012, size.z], 0.0004, cover, at: [0, -size.y / 2 + 0.0006, 0]))
+            entity.addChild(part([0.0025, size.y, size.z], 0.0006, materials.plastic(tint: tint.shaded(0.7), roughness: 0.55), at: [-size.x / 2 + 0.00125, 0, 0]))
+            shape = .generateBox(size: size)
+        case .umbrella:
+            // A compact folded umbrella lying along x: navy fabric body,
+            // a dark handle cap, a metal tip and a strap band round the
+            // middle. The box collider keeps it from rolling.
+            let onSide = simd_quatf(angle: -.pi / 2, axis: [0, 0, 1])
+            entity = ModelEntity()
+            func tube(_ height: Float, _ r: Float, _ material: PhysicallyBasedMaterial, at x: Float) -> ModelEntity {
+                let piece = ModelEntity(mesh: .generateCylinder(height: height, radius: r), materials: [material])
+                piece.position = [x, 0, 0]
+                piece.orientation = onSide
+                return piece
+            }
+            entity.addChild(tube(0.05, 0.009, materials.fabric(tint: UIColor(red: 0.10, green: 0.14, blue: 0.36, alpha: 1)), at: 0))
+            entity.addChild(tube(0.012, 0.0095, materials.plastic(tint: UIColor(white: 0.12, alpha: 1), roughness: 0.5), at: -0.031))
+            entity.addChild(tube(0.01, 0.003, materials.steel(tiling: 1), at: 0.03))
+            entity.addChild(tube(0.008, 0.0097, materials.plastic(tint: UIColor(white: 0.3, alpha: 1), roughness: 0.8), at: 0.006))
+            shape = .generateBox(size: [0.072, 0.019, 0.019])
         }
         entity.components.set(CollisionComponent(shapes: [shape]))
-        entity.scale = SIMD3<Float>(repeating: propScale)
+        entity.scale = SIMD3<Float>(repeating: kind == .trainers ? trainersScale : propScale)
         return entity
     }
 
     /// Props are modelled at real-world size and shown larger than life so
-    /// they read at phone size; a dozen still fit in two layers.
+    /// they read at phone size; a dozen still fit in two layers. Trainers
+    /// get a little more so a pair stays as long as a passport is tall.
     static let propScale: Float = 1.2
+    static let trainersScale: Float = 1.3
 
     static func propPhysics() -> PhysicsMaterialResource {
         .generate(staticFriction: 1.0, dynamicFriction: 0.9, restitution: 0.22)
@@ -610,8 +721,9 @@ final class SuitcaseMaterials {
 
     private var textures: [String: TextureResource] = [:]
     private(set) var passportCover: TextureResource?
+    private(set) var boardingPass: TextureResource?
 
-    static func load() async -> SuitcaseMaterials {
+    static func load(tripName: String) async -> SuitcaseMaterials {
         let materials = SuitcaseMaterials()
         let maps: [(String, TextureResource.Semantic)] = [
             ("Metal_Color", .color), ("Metal_Normal", .normal), ("Metal_Roughness", .raw),
@@ -629,6 +741,10 @@ final class SuitcaseMaterials {
             }
         }
         materials.passportCover = try? await RealityStudio.colorTexture(PassportCoverArtwork(), size: CGSize(width: 256, height: 376))
+        let name = tripName.trimmingCharacters(in: .whitespacesAndNewlines)
+        materials.boardingPass = try? await RealityStudio.colorTexture(
+            BoardingPassArtwork(tripName: name.isEmpty ? "Ouest" : name), size: CGSize(width: 448, height: 192)
+        )
         return materials
     }
 
@@ -718,6 +834,52 @@ private struct PassportCoverArtwork: View {
                     .tracking(6)
             }
             .foregroundStyle(Color(red: 0.93, green: 0.78, blue: 0.42))
+        }
+    }
+}
+
+private struct BoardingPassArtwork: View {
+    let tripName: String
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.97, green: 0.95, blue: 0.90)
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack(alignment: .leading) {
+                        Color(red: 0.15, green: 0.39, blue: 0.92)
+                        Text("BOARDING PASS")
+                            .font(.system(size: 20, weight: .bold))
+                            .tracking(4)
+                            .foregroundStyle(.white)
+                            .padding(.leading, 18)
+                    }
+                    .frame(height: 44)
+                    Spacer()
+                    Text(tripName)
+                        .font(.custom("Fraunces", size: 40))
+                        .fontWeight(.bold)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .foregroundStyle(Color(red: 0.08, green: 0.10, blue: 0.18))
+                        .padding(.horizontal, 18)
+                    Text("GATE 12   SEAT 14A")
+                        .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.08, green: 0.10, blue: 0.18).opacity(0.6))
+                        .padding(.horizontal, 18)
+                    Spacer()
+                }
+                // Barcode: a column of black bars of varying width.
+                HStack(spacing: 3) {
+                    ForEach(0..<22, id: \.self) { index in
+                        Rectangle()
+                            .fill(Color.black)
+                            .frame(width: index % 3 == 0 ? 4 : 2)
+                    }
+                }
+                .padding(.vertical, 24)
+                .padding(.trailing, 18)
+            }
         }
     }
 }

@@ -185,8 +185,9 @@ final class SuitcaseMotion {
             // little drift and tumble, so a dozen props spread into one or
             // two layers rather than heaping up under the lid.
             let w = PackingSuitcaseScene.width, d = PackingSuitcaseScene.depth
+            // Kept off the front strip, where the near wall would hide them.
             let x = Float.random(in: -w * 0.36 ... w * 0.36)
-            let z = Float.random(in: -d * 0.30 ... d * 0.30)
+            let z = Float.random(in: -d * 0.32 ... d * 0.20)
             entity.position = [x, PackingSuitcaseScene.dropHeight, z]
             // Trainers keep their toes toward the camera so they read as shoes.
             let yaw: Float = kind == .trainers ? 0.35 : .pi
