@@ -53,6 +53,42 @@ final class PollsViewModel {
     /// near the phone. Looked up once.
     private var destinationRegion: MKCoordinateRegion?
 
+    // MARK: - Suggestion State
+
+    var suggestionKind: PlaceSuggestionKind = .food
+    /// Confirmed places to offer, best first.
+    var suggestions: [PlaceSuggestion] = []
+    var selectedSuggestionIds: Set<UUID> = []
+    var isLoadingSuggestions = false
+    var isAskingAI = false
+    /// Set when the trip's destination could not be found on the map, so
+    /// there is nowhere to look for places.
+    var suggestionsUnavailable = false
+    /// Set when asking AI failed. Places from shared trips stay on screen.
+    var aiSuggestionsFailed = false
+    /// AI is asked once per run. A second ask would mostly repeat the first.
+    private(set) var hasAskedAI = false
+    /// Tells a finished lookup whether the member has since asked for
+    /// something else, so an old answer never replaces a newer one.
+    private var suggestionRun = 0
+
+    /// How many places a run puts forward.
+    static let suggestionLimit = 8
+
+    /// What the group's members said they like, counted.
+    var groupInterests: GroupInterests {
+        GroupInterests(memberInterests: members.map { $0.profile?.travelInterests ?? [] })
+    }
+
+    /// True when shared trips fell short and AI has not been asked yet.
+    var canAskAI: Bool {
+        !isLoadingSuggestions && !isAskingAI && !hasAskedAI && !suggestionsUnavailable
+            && suggestions.count < PlaceSuggestion.enough
+    }
+
+    /// How many of the selected suggestions still fit in the poll.
+    var suggestionRoom: Int { max(0, 10 - places.count) }
+
     // MARK: - Internal
 
     let trip: Trip
@@ -306,6 +342,21 @@ final class PollsViewModel {
         }
 
         isSearchingPlaces = true
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        if let region = await resolveDestinationRegion() { request.region = region }
+
+        let results = (try? await MKLocalSearch(request: request).start())?.mapItems ?? []
+        // A slower, older search must not replace the results of a newer one.
+        if query == placeQuery.trimmingCharacters(in: .whitespacesAndNewlines) {
+            placeResults = results
+        }
+        isSearchingPlaces = false
+    }
+
+    /// The area around the trip's destination, looked up once. Nil when the
+    /// destination is not somewhere the map knows.
+    private func resolveDestinationRegion() async -> MKCoordinateRegion? {
         if destinationRegion == nil,
            let coordinate = try? await GeocodingService.geocode(trip.destination) {
             destinationRegion = MKCoordinateRegion(
@@ -314,17 +365,7 @@ final class PollsViewModel {
                 longitudinalMeters: 50_000
             )
         }
-
-        let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = query
-        if let destinationRegion { request.region = destinationRegion }
-
-        let results = (try? await MKLocalSearch(request: request).start())?.mapItems ?? []
-        // A slower, older search must not replace the results of a newer one.
-        if query == placeQuery.trimmingCharacters(in: .whitespacesAndNewlines) {
-            placeResults = results
-        }
-        isSearchingPlaces = false
+        return destinationRegion
     }
 
     /// Adds the place to a place poll, or makes it the subject of a yes or
@@ -371,6 +412,183 @@ final class PollsViewModel {
         isSearchingPlaces = false
     }
 
+    // MARK: - Suggest For Us
+
+    /// Fills `suggestions` with places of the chosen kind: first from
+    /// finished public trips to the same area, then, when those fall short
+    /// and the member has agreed to it, from AI. Every place is confirmed
+    /// against Apple Maps before it is shown.
+    func loadSuggestions(aiAllowed: Bool) async {
+        suggestionRun += 1
+        let run = suggestionRun
+        suggestions = []
+        selectedSuggestionIds = []
+        suggestionsUnavailable = false
+        aiSuggestionsFailed = false
+        hasAskedAI = false
+        isAskingAI = false
+        isLoadingSuggestions = true
+        defer { if run == suggestionRun { isLoadingSuggestions = false } }
+
+        guard let region = await resolveDestinationRegion() else {
+            if run == suggestionRun { suggestionsUnavailable = true }
+            return
+        }
+        // Planned stops are left out of the list. If the itinerary fails to
+        // load the worst case is a suggestion the group already has.
+        if days.isEmpty { await loadDays() }
+
+        let kind = suggestionKind
+        let latitudes = (region.center.latitude - region.span.latitudeDelta / 2)
+            ... (region.center.latitude + region.span.latitudeDelta / 2)
+        let longitudes = (region.center.longitude - region.span.longitudeDelta / 2)
+            ... (region.center.longitude + region.span.longitudeDelta / 2)
+
+        // Shared trips are a bonus. If they cannot be read, AI can still help.
+        let stops = (try? await PollService.fetchSharedStops(
+            category: kind.category, latitudes: latitudes, longitudes: longitudes, excludingTrip: trip.id
+        )) ?? []
+        var blocked: Set<UUID> = []
+        if let currentUserId, let ids = try? await ModerationService.fetchBlockedIds(for: currentUserId) {
+            blocked = ids
+        }
+
+        // Shuffled so that when many places are level, a second run offers
+        // different ones. Places in more trips still come first.
+        let candidates = PlaceCandidate.fromSharedTrips(
+            stops.shuffled(), blocked: blocked, limit: Self.suggestionLimit
+        )
+        let confirmed = await confirm(candidates, kind: kind)
+        guard run == suggestionRun else { return }
+        show(confirmed)
+
+        if aiAllowed, suggestions.count < PlaceSuggestion.enough {
+            await askAI()
+        }
+    }
+
+    /// Adds AI suggestions to what shared trips gave. Call only after the
+    /// member has agreed to share trip details with the AI provider.
+    func askAI() async {
+        guard !isAskingAI, !hasAskedAI, let region = destinationRegion else { return }
+        let run = suggestionRun
+        isAskingAI = true
+        aiSuggestionsFailed = false
+        defer { if run == suggestionRun { isAskingAI = false } }
+
+        do {
+            let kind = suggestionKind
+            // Only names from Apple Maps are sent. Itinerary titles are
+            // written by members and can say anything.
+            let candidates = try await PollService.suggestPlacesWithAI(
+                tripId: trip.id, kind: kind,
+                latitude: region.center.latitude, longitude: region.center.longitude,
+                excluding: places.map(\.name) + suggestions.map(\.place.name)
+            )
+            let confirmed = await confirm(candidates, kind: kind)
+            guard run == suggestionRun else { return }
+            hasAskedAI = true
+            show(suggestions + confirmed)
+        } catch {
+            guard run == suggestionRun else { return }
+            aiSuggestionsFailed = true
+        }
+    }
+
+    /// Ranks the confirmed places, drops what the group already has, and
+    /// ticks the best few so one tap adds them.
+    private func show(_ confirmed: [PlaceSuggestion]) {
+        let planned = days.flatMap { $0.activities ?? [] }.compactMap { PollPlace(planned: $0) }
+        let alreadyShown = Set(suggestions.map(\.id))
+
+        suggestions = Array(
+            PlaceSuggestion.ranked(confirmed, for: groupInterests, excluding: places + planned)
+                .prefix(Self.suggestionLimit)
+        )
+        // Ticks on places already on screen stay as the member left them.
+        // Only places new to the list are ticked, up to a pollful.
+        var selection = selectedSuggestionIds.intersection(suggestions.map(\.id))
+        let target = min(PlaceSuggestion.enough, suggestionRoom)
+        for suggestion in suggestions where !alreadyShown.contains(suggestion.id) && selection.count < target {
+            selection.insert(suggestion.id)
+        }
+        selectedSuggestionIds = selection
+    }
+
+    /// Looks each candidate up on Apple Maps and keeps the ones it finds,
+    /// in the order they came. The poll then carries the map's own name,
+    /// address and coordinates. The lookups run together: one after another
+    /// they took about ten seconds for eight places.
+    private func confirm(_ candidates: [PlaceCandidate], kind: PlaceSuggestionKind) async -> [PlaceSuggestion] {
+        // One task per place, all started before any is awaited.
+        let lookups = candidates.map { candidate in
+            Task { @MainActor in await Self.lookUp(candidate, kind: kind) }
+        }
+        var confirmed: [PlaceSuggestion] = []
+        for lookup in lookups {
+            if let suggestion = await lookup.value { confirmed.append(suggestion) }
+        }
+        return confirmed
+    }
+
+    private static func lookUp(_ candidate: PlaceCandidate, kind: PlaceSuggestionKind) async -> PlaceSuggestion? {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = candidate.name
+        request.resultTypes = .pointOfInterest
+        request.region = MKCoordinateRegion(
+            center: candidate.coordinate,
+            latitudinalMeters: PlaceMatch.maxDistance * 2,
+            longitudinalMeters: PlaceMatch.maxDistance * 2
+        )
+        let items = (try? await MKLocalSearch(request: request).start())?.mapItems ?? []
+        guard let item = items.first(where: {
+            PlaceMatch.confirms(candidate, mapName: $0.name ?? "", mapCoordinate: $0.placemark.coordinate)
+        }) else { return nil }
+
+        // A museum found while looking for somewhere to eat is not an answer.
+        guard kind.accepts(item.pointOfInterestCategory) else { return nil }
+        let found = place(from: item)
+        return PlaceSuggestion(
+            place: PollPlace(
+                name: found.name, address: found.address,
+                latitude: found.latitude, longitude: found.longitude,
+                category: kind.category
+            ),
+            tripIds: candidate.tripIds, placeType: item.pointOfInterestCategory
+        )
+    }
+
+    func toggleSuggestion(_ suggestion: PlaceSuggestion) {
+        if selectedSuggestionIds.contains(suggestion.id) {
+            selectedSuggestionIds.remove(suggestion.id)
+        } else if selectedSuggestionIds.count < suggestionRoom {
+            selectedSuggestionIds.insert(suggestion.id)
+        }
+    }
+
+    /// Puts the ticked suggestions into the poll. Returns how many went in.
+    @discardableResult
+    func addSelectedSuggestions() -> Int {
+        let chosen = suggestions
+            .filter { selectedSuggestionIds.contains($0.id) }
+            .prefix(suggestionRoom)
+            .map(\.place)
+        places.append(contentsOf: chosen)
+        clearSuggestions()
+        return chosen.count
+    }
+
+    func clearSuggestions() {
+        suggestionRun += 1
+        suggestions = []
+        selectedSuggestionIds = []
+        isLoadingSuggestions = false
+        isAskingAI = false
+        suggestionsUnavailable = false
+        aiSuggestionsFailed = false
+        hasAskedAI = false
+    }
+
     func resetForm() {
         pollTitle = ""
         pollDescription = ""
@@ -380,6 +598,7 @@ final class PollsViewModel {
         places = []
         yesNoPlace = nil
         clearPlaceSearch()
+        clearSuggestions()
         deadline = PollDeadline.suggested(for: trip, now: Date())
         isSaving = false
         formError = nil

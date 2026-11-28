@@ -1,4 +1,5 @@
 import Foundation
+import MapKit
 import Testing
 @testable import Ouest
 
@@ -824,6 +825,253 @@ struct PollModelTests {
         #expect(yesNo.activityTitle(for: yes) == "Time Out Market")
         #expect(places.activityTitle(for: place) == "Breizh Café")
         #expect(places.activityTitle(for: PollOption(pollId: pollId, title: "Pizza")) == "Pizza")
+    }
+
+    // MARK: - Suggest for us
+
+    private static let tripA = UUID()
+    private static let tripB = UUID()
+    private static let tripC = UUID()
+    private static let traveller = UUID()
+
+    private static func stop(
+        _ title: String, _ latitude: Double = 48.8630, _ longitude: Double = 2.3640,
+        trip: UUID = tripA, by creator: UUID = traveller
+    ) -> SharedTripStop {
+        SharedTripStop(title: title, latitude: latitude, longitude: longitude, tripId: trip, createdBy: creator)
+    }
+
+    private static func suggestion(
+        _ name: String, _ latitude: Double, trips: Set<UUID> = [],
+        type: MKPointOfInterestCategory? = nil
+    ) -> PlaceSuggestion {
+        PlaceSuggestion(
+            place: PollPlace(name: name, address: nil, latitude: latitude, longitude: 2.36, category: .activity),
+            tripIds: trips, placeType: type
+        )
+    }
+
+    @Test("Interests are counted per member, so one keen member cannot outweigh the group")
+    func groupInterestsCountMembers() {
+        let group = GroupInterests(memberInterests: [
+            ["food", "food", "Nightlife"],   // listing food twice is still one member
+            ["food", "culture"],
+            ["surfing"],                     // not an interest the app knows
+            [],
+        ])
+
+        #expect(group.memberCount == 4)
+        #expect(group.counts[.food] == 2)
+        #expect(group.counts[.nightlife] == 1)
+        #expect(group.share(of: .food) == 0.5)
+        #expect(group.share(of: .beach) == 0)
+        // Most shared first. Culture and nightlife are level and keep the
+        // order the app lists interests in, so the result never flickers.
+        #expect(group.ranked == [.food, .culture, .nightlife])
+    }
+
+    @Test("A group with no members has no shares rather than a division by zero")
+    func groupInterestsEmpty() {
+        let group = GroupInterests(memberInterests: [])
+        #expect(group.share(of: .food) == 0)
+        #expect(group.ranked.isEmpty)
+    }
+
+    @Test("Budget and luxury describe spending, not a kind of place, so they never rank a place up")
+    func spendingInterestsMatchNoPlace() {
+        #expect(TravelInterest.budget.placeTypes.isEmpty)
+        #expect(TravelInterest.luxury.placeTypes.isEmpty)
+        #expect(TravelInterest.culture.placeTypes.contains(.museum))
+    }
+
+    @Test("A descriptive itinerary title still names its place")
+    func namesAgreeAcrossDescriptions() {
+        // Shared itineraries title stops like this. The place is the part
+        // the map has to find, accents or not.
+        #expect(PlaceMatch.namesAgree("Afternoon coffee at Café Charlot", "Cafe Charlot"))
+        #expect(PlaceMatch.namesAgree("Musée d'Orsay", "musee d orsay"))
+    }
+
+    @Test("Names agree on whole words only, so a different place is not confirmed by accident")
+    func namesDisagree() {
+        #expect(!PlaceMatch.namesAgree("Café Charlot", "Café Charlotte"))
+        #expect(!PlaceMatch.namesAgree("Seine river cruise", "Bateaux Parisiens"))
+        // "Le" is in half the titles in Paris. It confirms nothing.
+        #expect(!PlaceMatch.namesAgree("Le Comptoir du Relais", "Le"))
+        #expect(!PlaceMatch.namesAgree("", "Café Charlot"))
+    }
+
+    @Test("A suggestion is confirmed only by a place of that name near where it was said to be")
+    func confirmationNeedsNameAndDistance() {
+        let candidate = PlaceCandidate(name: "Café Charlot", latitude: 48.8630, longitude: 2.3640, tripIds: [])
+        let nearby = CLLocationCoordinate2D(latitude: 48.8634, longitude: 2.3625)
+        // About five kilometres off: a namesake, or a made-up location.
+        let acrossTown = CLLocationCoordinate2D(latitude: 48.8200, longitude: 2.3200)
+
+        #expect(PlaceMatch.confirms(candidate, mapName: "Café Charlot", mapCoordinate: nearby))
+        #expect(!PlaceMatch.confirms(candidate, mapName: "Café Charlot", mapCoordinate: acrossTown))
+        #expect(!PlaceMatch.confirms(candidate, mapName: "Le Mary Celeste", mapCoordinate: nearby))
+    }
+
+    @Test("A run for one kind of place only offers that kind")
+    func kindAcceptsMatchingPlaces() {
+        #expect(PlaceSuggestionKind.food.accepts(.restaurant))
+        #expect(!PlaceSuggestionKind.food.accepts(.museum))
+        #expect(PlaceSuggestionKind.accommodation.accepts(.hotel))
+        #expect(!PlaceSuggestionKind.accommodation.accepts(.restaurant))
+        #expect(PlaceSuggestionKind.activity.accepts(.museum))
+        // Bars are where a group goes for a drink, even though the
+        // itinerary files them under things to do.
+        #expect(PlaceSuggestionKind.food.accepts(.nightlife))
+        // The map has no type for many small places. Whoever suggested
+        // one was asked for this kind, so it is kept.
+        #expect(PlaceSuggestionKind.food.accepts(nil))
+    }
+
+    @Test("Places in more shared trips are looked up first")
+    func sharedCandidatesByPopularity() {
+        let candidates = PlaceCandidate.fromSharedTrips([
+            Self.stop("Chez Janou", 48.8570, 2.3660, trip: Self.tripA),
+            Self.stop("Breizh Café", trip: Self.tripA),
+            Self.stop("breizh cafe", 48.8632, 2.3641, trip: Self.tripB),
+            Self.stop("Septime", 48.8530, 2.3810, trip: Self.tripC),
+        ], limit: 2)
+
+        // The limit caps map lookups, so the popular place must survive it.
+        #expect(candidates.map(\.name) == ["Breizh Café", "Chez Janou"])
+        #expect(candidates[0].tripIds == [Self.tripA, Self.tripB])
+    }
+
+    @Test("One trip listing a place twice does not make it look popular")
+    func sharedCandidatesCountTripsOnce() {
+        let candidates = PlaceCandidate.fromSharedTrips([
+            Self.stop("Breizh Café", trip: Self.tripA),
+            Self.stop("Breizh Café", trip: Self.tripA),
+        ], limit: 8)
+
+        #expect(candidates.count == 1)
+        #expect(candidates[0].tripIds.count == 1)
+    }
+
+    @Test("Same name in another part of town is a different place")
+    func sharedCandidatesKeepBranchesApart() {
+        let candidates = PlaceCandidate.fromSharedTrips([
+            Self.stop("Breizh Café", 48.8630, 2.3640, trip: Self.tripA),
+            Self.stop("Breizh Café", 48.8200, 2.3200, trip: Self.tripB),
+        ], limit: 8)
+
+        #expect(candidates.count == 2)
+    }
+
+    @Test("Stops from someone the member blocked never become suggestions")
+    func sharedCandidatesSkipBlocked() {
+        let blockedUser = UUID()
+        let candidates = PlaceCandidate.fromSharedTrips([
+            Self.stop("Breizh Café", by: blockedUser),
+            Self.stop("Septime", 48.8530, 2.3810),
+        ], blocked: [blockedUser], limit: 8)
+
+        #expect(candidates.map(\.name) == ["Septime"])
+    }
+
+    @Test("Shared trips come before AI, then the group's interests decide")
+    func rankingOrder() {
+        // Three of four members like culture, one likes nightlife.
+        let group = GroupInterests(memberInterests: [["culture"], ["culture"], ["culture", "nightlife"], []])
+
+        let aiMuseum = Self.suggestion("Musée Carnavalet", 48.857, type: .museum)
+        let sharedBar = Self.suggestion("La Bellevilloise", 48.869, trips: [Self.tripA], type: .nightlife)
+        let sharedMuseum = Self.suggestion("Musée d'Orsay", 48.860, trips: [Self.tripA], type: .museum)
+        let sharedPark = Self.suggestion("Parc des Buttes-Chaumont", 48.880, trips: [Self.tripA, Self.tripB], type: .park)
+
+        let ranked = PlaceSuggestion.ranked(
+            [aiMuseum, sharedPark, sharedBar, sharedMuseum], for: group, excluding: []
+        )
+
+        // The museum fits most of the group, so it leads the shared places
+        // even though the park is in more trips. The AI museum fits just as
+        // well but real travellers' picks go first.
+        #expect(ranked.map(\.place.name) == [
+            "Musée d'Orsay", "La Bellevilloise", "Parc des Buttes-Chaumont", "Musée Carnavalet",
+        ])
+    }
+
+    @Test("With no interests to go on, the places in most trips lead")
+    func rankingFallsBackToPopularity() {
+        let group = GroupInterests(memberInterests: [[], []])
+        let once = Self.suggestion("Septime", 48.853, trips: [Self.tripA], type: .restaurant)
+        let twice = Self.suggestion("Breizh Café", 48.863, trips: [Self.tripA, Self.tripB], type: .restaurant)
+
+        let ranked = PlaceSuggestion.ranked([once, twice], for: group, excluding: [])
+
+        #expect(ranked.map(\.place.name) == ["Breizh Café", "Septime"])
+    }
+
+    @Test("Two suggestions that turn out to be one place become one row")
+    func rankingMergesSamePlace() {
+        // "Eiffel Tower summit" and "Eiffel Tower at night" both resolve to
+        // the Eiffel Tower. The group should see it once, with both trips.
+        let first = Self.suggestion("Eiffel Tower", 48.858, trips: [Self.tripA], type: nil)
+        let second = Self.suggestion("Eiffel Tower", 48.858, trips: [Self.tripB], type: nil)
+
+        let ranked = PlaceSuggestion.ranked(
+            [first, second], for: GroupInterests(memberInterests: []), excluding: []
+        )
+
+        #expect(ranked.count == 1)
+        #expect(ranked[0].tripIds == [Self.tripA, Self.tripB])
+    }
+
+    @Test("Places the group already has are not suggested again")
+    func rankingDropsKnownPlaces() {
+        let inPoll = PollPlace(name: "Septime", address: nil, latitude: 48.853, longitude: 2.36, category: .food)
+        // A planned stop, titled the way members write them.
+        let planned = PollPlace(
+            name: "Dinner at Breizh Café", address: nil, latitude: 48.8631, longitude: 2.3601, category: .food
+        )
+
+        let ranked = PlaceSuggestion.ranked([
+            Self.suggestion("Septime", 48.853, trips: [Self.tripA]),
+            Self.suggestion("Breizh Café", 48.863, trips: [Self.tripA]),
+            Self.suggestion("Chez Janou", 48.857, trips: [Self.tripA]),
+        ], for: GroupInterests(memberInterests: []), excluding: [inPoll, planned])
+
+        #expect(ranked.map(\.place.name) == ["Chez Janou"])
+    }
+
+    @Test("Each suggestion says where it came from, and AI is never passed off as a traveller's pick")
+    func suggestionReasons() {
+        let group = GroupInterests(memberInterests: [["culture"], ["food"]])
+
+        #expect(Self.suggestion("A", 48.85).reason(for: group) == "Suggested by AI")
+        #expect(Self.suggestion("B", 48.85, trips: [Self.tripA]).reason(for: group) == "In a shared trip")
+        #expect(
+            Self.suggestion("C", 48.85, trips: [Self.tripA, Self.tripB], type: .museum).reason(for: group)
+                == "In 2 shared trips · Culture"
+        )
+        // Nobody in this group chose nightlife, so a bar gets no interest tag.
+        #expect(Self.suggestion("D", 48.85, type: .nightlife).reason(for: group) == "Suggested by AI")
+    }
+
+    @Test("A shared stop decodes from the nested shape the API returns")
+    func sharedStopDecoding() throws {
+        let json = """
+        {
+            "title": "Breizh Café",
+            "latitude": 48.863,
+            "longitude": 2.364,
+            "day": { "trip": {
+                "id": "11111111-1111-1111-1111-111111111111",
+                "created_by": "22222222-2222-2222-2222-222222222222"
+            } }
+        }
+        """.data(using: .utf8)!
+
+        let stop = try JSONDecoder().decode(SharedTripStop.self, from: json)
+
+        #expect(stop.title == "Breizh Café")
+        #expect(stop.tripId == UUID(uuidString: "11111111-1111-1111-1111-111111111111"))
+        #expect(stop.createdBy == UUID(uuidString: "22222222-2222-2222-2222-222222222222"))
     }
 
     // MARK: - Payload Encoding

@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import MapKit
 
 // MARK: - Poll Status
 
@@ -309,6 +310,312 @@ struct PollPlace: Identifiable, Equatable, Sendable {
         name.caseInsensitiveCompare(other.name) == .orderedSame
             && abs(latitude - other.latitude) < 0.0005
             && abs(longitude - other.longitude) < 0.0005
+    }
+}
+
+// MARK: - Place Suggestions
+
+/// What "Suggest for us" looks for. One kind per run, so a poll never asks
+/// the group to choose between dinner and a museum.
+enum PlaceSuggestionKind: String, CaseIterable, Identifiable, Sendable {
+    case food
+    case activity
+    case accommodation
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .food: "Food"
+        case .activity: "Things to do"
+        case .accommodation: "Stay"
+        }
+    }
+
+    var category: ActivityCategory {
+        switch self {
+        case .food: .food
+        case .activity: .activity
+        case .accommodation: .accommodation
+        }
+    }
+
+    /// Whether a place of this Apple Maps type answers the question. A
+    /// place the map has no type for is kept, because whoever suggested it
+    /// was asked for this kind. Bars count as food and drink, which the
+    /// itinerary's own categories would file under things to do.
+    func accepts(_ placeType: MKPointOfInterestCategory?) -> Bool {
+        guard let placeType else { return true }
+        if self == .food, placeType == .nightlife { return true }
+        return ActivityCategory.from(pointOfInterest: placeType) == category
+    }
+}
+
+/// The travel interests of everyone on the trip, counted. Suggestions lean
+/// towards what most of the group shares, not what one person likes.
+struct GroupInterests: Equatable, Sendable {
+    /// How many members named each interest. Interests nobody named are absent.
+    let counts: [TravelInterest: Int]
+    let memberCount: Int
+
+    /// One list of raw interest values per member. Values the app does not
+    /// know are ignored, and a member who lists one twice counts once.
+    init(memberInterests: [[String]]) {
+        var counts: [TravelInterest: Int] = [:]
+        for interests in memberInterests {
+            for interest in Set(interests.compactMap { TravelInterest(rawValue: $0.lowercased()) }) {
+                counts[interest, default: 0] += 1
+            }
+        }
+        self.counts = counts
+        self.memberCount = memberInterests.count
+    }
+
+    /// The share of the group that named this interest, from 0 to 1.
+    func share(of interest: TravelInterest) -> Double {
+        guard memberCount > 0 else { return 0 }
+        return Double(counts[interest] ?? 0) / Double(memberCount)
+    }
+
+    /// Most shared first. Level interests keep the order the app lists them in.
+    var ranked: [TravelInterest] {
+        TravelInterest.allCases
+            .filter { counts[$0] != nil }
+            .sorted { (counts[$0] ?? 0) > (counts[$1] ?? 0) }
+    }
+}
+
+extension TravelInterest {
+    /// The kinds of place on Apple Maps this interest is about. Budget and
+    /// luxury say how a group spends, not where it goes, so they match
+    /// nothing, and photography has no place type of its own.
+    var placeTypes: Set<MKPointOfInterestCategory> {
+        switch self {
+        case .beach: [.beach, .marina]
+        case .culture: [.museum, .theater, .library]
+        case .food: [.restaurant, .cafe, .bakery, .foodMarket]
+        case .adventure: [.amusementPark, .campground, .nationalPark]
+        case .nature: [.park, .nationalPark, .zoo, .aquarium, .beach]
+        case .nightlife: [.nightlife, .brewery, .winery]
+        case .history: [.museum]
+        case .photography, .budget, .luxury: []
+        }
+    }
+}
+
+/// Rules for deciding that two descriptions are the same place.
+enum PlaceMatch {
+    /// Suggested coordinates are approximate, so a match may sit this far away.
+    static let maxDistance: CLLocationDistance = 1_000
+
+    /// Lowercased, without accents or punctuation, split into words.
+    static func words(_ name: String) -> [String] {
+        name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+    }
+
+    /// True when one name holds the other as whole words in order, so
+    /// "Afternoon coffee at Café Charlot" names "Café Charlot". Very short
+    /// names are refused: "Le" appears in half the titles in Paris.
+    static func namesAgree(_ first: String, _ second: String) -> Bool {
+        let a = words(first), b = words(second)
+        let (short, long) = a.count <= b.count ? (a, b) : (b, a)
+        guard short.joined().count >= 4, !long.isEmpty else { return false }
+        return long.indices.contains { start in
+            long[start...].prefix(short.count).elementsEqual(short)
+        }
+    }
+
+    static func distance(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> CLLocationDistance {
+        CLLocation(latitude: a.latitude, longitude: a.longitude)
+            .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
+    }
+
+    /// True when the group already has this place, in the poll or in the
+    /// itinerary. Planned stops are often titled "Dinner at Breizh Café", so
+    /// the names only have to agree, but the spot has to be the same one.
+    static func isAlreadyKnown(_ place: PollPlace, as known: PollPlace) -> Bool {
+        namesAgree(place.name, known.name)
+            && distance(
+                CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude),
+                CLLocationCoordinate2D(latitude: known.latitude, longitude: known.longitude)
+            ) <= 200
+    }
+
+    /// A suggestion counts as real only when the map has a place of that
+    /// name near where the suggestion said it was.
+    static func confirms(
+        _ candidate: PlaceCandidate, mapName: String, mapCoordinate: CLLocationCoordinate2D
+    ) -> Bool {
+        namesAgree(candidate.name, mapName)
+            && distance(candidate.coordinate, mapCoordinate) <= maxDistance
+    }
+}
+
+/// A place somebody suggested, before Apple Maps has confirmed it exists.
+/// Shared itineraries and AI both produce names and rough coordinates that
+/// may be wrong, so neither goes into a poll unchecked.
+struct PlaceCandidate: Equatable, Sendable {
+    let name: String
+    let latitude: Double
+    let longitude: Double
+    /// The shared trips that include it. Empty when AI suggested it.
+    let tripIds: Set<UUID>
+
+    var coordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+
+    /// Turns stops from shared trips into candidates, the ones in most trips
+    /// first. A place listed by several trips becomes one candidate, and
+    /// stops by people the user has blocked are left out. `limit` keeps the
+    /// number of map lookups small.
+    static func fromSharedTrips(
+        _ stops: [SharedTripStop], blocked: Set<UUID> = [], limit: Int
+    ) -> [PlaceCandidate] {
+        var candidates: [PlaceCandidate] = []
+        for stop in stops where !blocked.contains(stop.createdBy) {
+            let incoming = PlaceCandidate(
+                name: stop.title, latitude: stop.latitude, longitude: stop.longitude, tripIds: [stop.tripId]
+            )
+            if let index = candidates.firstIndex(where: {
+                PlaceMatch.words($0.name) == PlaceMatch.words(incoming.name)
+                    && PlaceMatch.distance($0.coordinate, incoming.coordinate) <= PlaceMatch.maxDistance
+            }) {
+                let existing = candidates[index]
+                candidates[index] = PlaceCandidate(
+                    name: existing.name, latitude: existing.latitude, longitude: existing.longitude,
+                    tripIds: existing.tripIds.union(incoming.tripIds)
+                )
+            } else {
+                candidates.append(incoming)
+            }
+        }
+        // sorted(by:) is not stable, so level candidates are ordered by where
+        // they first appeared.
+        return candidates.enumerated()
+            .sorted { ($0.element.tripIds.count, $1.offset) > ($1.element.tripIds.count, $0.offset) }
+            .prefix(limit)
+            .map(\.element)
+    }
+}
+
+/// A stop in someone's public itinerary, as read for suggestions.
+struct SharedTripStop: Decodable, Equatable, Sendable {
+    let title: String
+    let latitude: Double
+    let longitude: Double
+    let tripId: UUID
+    let createdBy: UUID
+
+    init(title: String, latitude: Double, longitude: Double, tripId: UUID, createdBy: UUID) {
+        self.title = title
+        self.latitude = latitude
+        self.longitude = longitude
+        self.tripId = tripId
+        self.createdBy = createdBy
+    }
+
+    private enum CodingKeys: String, CodingKey { case title, latitude, longitude, day }
+    private enum DayKeys: String, CodingKey { case trip }
+    private enum TripKeys: String, CodingKey {
+        case id
+        case createdBy = "created_by"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decode(String.self, forKey: .title)
+        latitude = try container.decode(Double.self, forKey: .latitude)
+        longitude = try container.decode(Double.self, forKey: .longitude)
+        let trip = try container
+            .nestedContainer(keyedBy: DayKeys.self, forKey: .day)
+            .nestedContainer(keyedBy: TripKeys.self, forKey: .trip)
+        tripId = try trip.decode(UUID.self, forKey: .id)
+        createdBy = try trip.decode(UUID.self, forKey: .createdBy)
+    }
+}
+
+/// A suggestion Apple Maps has confirmed, ready to offer in a poll.
+struct PlaceSuggestion: Identifiable, Equatable, Sendable {
+    /// How many confirmed places are enough that AI is not asked for more.
+    static let enough = 4
+
+    let place: PollPlace
+    /// The shared trips that include it. Empty when AI suggested it.
+    let tripIds: Set<UUID>
+    /// What Apple Maps says the place is, used to match it to interests.
+    let placeType: MKPointOfInterestCategory?
+
+    var id: UUID { place.id }
+    var isFromSharedTrips: Bool { !tripIds.isEmpty }
+
+    /// The group's interests this place is about, most shared first.
+    func matchedInterests(for group: GroupInterests) -> [TravelInterest] {
+        guard let placeType else { return [] }
+        return group.ranked.filter { $0.placeTypes.contains(placeType) }
+    }
+
+    /// How well the place fits the group: the share of members behind each
+    /// interest it matches, added up.
+    func fit(for group: GroupInterests) -> Double {
+        matchedInterests(for: group).reduce(0) { $0 + group.share(of: $1) }
+    }
+
+    /// Why the place is on the list, in a line.
+    func reason(for group: GroupInterests) -> String {
+        let source: String = switch tripIds.count {
+        case 0: "Suggested by AI"
+        case 1: "In a shared trip"
+        default: "In \(tripIds.count) shared trips"
+        }
+        guard let interest = matchedInterests(for: group).first else { return source }
+        return "\(source) · \(interest.label)"
+    }
+
+    /// The list to show: one row per real place, nothing the group already
+    /// has, shared trips ahead of AI, then the best fit for the group, then
+    /// the places in most trips.
+    static func ranked(
+        _ suggestions: [PlaceSuggestion], for group: GroupInterests, excluding known: [PollPlace]
+    ) -> [PlaceSuggestion] {
+        var merged: [PlaceSuggestion] = []
+        for suggestion in suggestions where !known.contains(where: { PlaceMatch.isAlreadyKnown(suggestion.place, as: $0) }) {
+            if let index = merged.firstIndex(where: { $0.place.isSamePlace(as: suggestion.place) }) {
+                let existing = merged[index]
+                merged[index] = PlaceSuggestion(
+                    place: existing.place,
+                    tripIds: existing.tripIds.union(suggestion.tripIds),
+                    placeType: existing.placeType
+                )
+            } else {
+                merged.append(suggestion)
+            }
+        }
+
+        func key(_ suggestion: PlaceSuggestion) -> (Int, Double, Int) {
+            (suggestion.isFromSharedTrips ? 1 : 0, suggestion.fit(for: group), suggestion.tripIds.count)
+        }
+        return merged.enumerated()
+            .sorted { lhs, rhs in
+                let a = key(lhs.element), b = key(rhs.element)
+                return a != b ? a > b : lhs.offset < rhs.offset
+            }
+            .map(\.element)
+    }
+}
+
+extension PollPlace {
+    /// A stop already planned on this trip, as a place to leave out of
+    /// suggestions. Nil when the stop is not on the map.
+    init?(planned activity: Activity) {
+        guard let latitude = activity.latitude, let longitude = activity.longitude else { return nil }
+        self.init(
+            name: activity.title, address: activity.locationName,
+            latitude: latitude, longitude: longitude, category: activity.category
+        )
     }
 }
 

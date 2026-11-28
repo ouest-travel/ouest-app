@@ -1,5 +1,25 @@
 import Foundation
 
+private struct SuggestPlacesPayload: Encodable {
+    let tripId: UUID
+    let kind: String
+    let latitude: Double
+    let longitude: Double
+    let exclude: [String]
+}
+
+private struct SuggestPlacesResponse: Decodable {
+    struct Place: Decodable {
+        let name: String
+        let latitude: Double
+        let longitude: Double
+    }
+
+    let success: Bool
+    let places: [Place]?
+    let error: String?
+}
+
 // MARK: - Poll Service
 
 enum PollService {
@@ -88,6 +108,56 @@ enum PollService {
         try await SupabaseManager.client
             .rpc("dismiss_poll_pick", params: ["_poll_id": pollId.uuidString])
             .execute()
+    }
+
+    // MARK: - Place Suggestions
+
+    /// Stops of one kind from finished public trips inside a box on the map.
+    /// Finished only, the same rule Explore uses, so a trip still under way
+    /// does not show others where its group is.
+    static func fetchSharedStops(
+        category: ActivityCategory,
+        latitudes: ClosedRange<Double>,
+        longitudes: ClosedRange<Double>,
+        excludingTrip tripId: UUID
+    ) async throws -> [SharedTripStop] {
+        let now = ISO8601DateFormatter().string(from: Date())
+        return try await SupabaseManager.client
+            .from("itinerary_activities")
+            .select("title, latitude, longitude, day:itinerary_days!itinerary_activities_day_id_fkey!inner(trip:trips!itinerary_days_trip_id_fkey!inner(id, created_by))")
+            .eq("category", value: category.rawValue)
+            .gte("latitude", value: latitudes.lowerBound)
+            .lte("latitude", value: latitudes.upperBound)
+            .gte("longitude", value: longitudes.lowerBound)
+            .lte("longitude", value: longitudes.upperBound)
+            .eq("day.trip.is_public", value: true)
+            .lte("day.trip.end_date", value: now)
+            .neq("day.trip.id", value: tripId)
+            .limit(300)
+            .execute()
+            .value
+    }
+
+    /// Ask AI for places of one kind near a point. The function works out
+    /// the group's interests itself from the trip, so the app sends no
+    /// profile data. What comes back is unchecked: confirm every place
+    /// against Apple Maps before showing it.
+    static func suggestPlacesWithAI(
+        tripId: UUID, kind: PlaceSuggestionKind, latitude: Double, longitude: Double, excluding names: [String]
+    ) async throws -> [PlaceCandidate] {
+        let payload = SuggestPlacesPayload(
+            tripId: tripId, kind: kind.rawValue, latitude: latitude, longitude: longitude, exclude: names
+        )
+        let response: SuggestPlacesResponse = try await SupabaseManager.client.functions.invoke(
+            "suggest-places",
+            options: .init(body: payload)
+        )
+        guard response.success else {
+            throw AIItineraryError.failed(message: response.error ?? "Couldn't get suggestions.")
+        }
+        return (response.places ?? []).map {
+            PlaceCandidate(name: $0.name, latitude: $0.latitude, longitude: $0.longitude, tripIds: [])
+        }
     }
 
     // MARK: - Voting
