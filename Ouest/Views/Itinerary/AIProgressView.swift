@@ -20,6 +20,11 @@ struct AIProgressView: View {
     /// Hold at 0.95 until the parent dismisses.
     let estimatedDuration: Double
 
+    /// Line under the bar telling the user how long to expect to wait.
+    var durationHint: String = AIProgressView.defaultDurationHint
+
+    static let defaultDurationHint = "This usually takes 20–40 seconds"
+
     @State private var elapsed: Double = 0
 
     // 0.5s tick gives a smooth bar without hammering the run loop.
@@ -69,7 +74,7 @@ struct AIProgressView: View {
                     .frame(maxWidth: 220)
                     .animation(.linear(duration: 0.5), value: progress)
 
-                Text("This usually takes 20–40 seconds")
+                Text(durationHint)
                     .font(OuestTheme.Typography.micro)
                     .foregroundStyle(OuestTheme.Colors.textSecondary)
             }

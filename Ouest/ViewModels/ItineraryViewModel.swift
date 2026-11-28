@@ -497,15 +497,17 @@ final class ItineraryViewModel {
     /// Imports an itinerary from pasted text or a URL (TikTok caption, Instagram post,
     /// YouTube link, blog article, or freeform notes). Returns true on success.
     @discardableResult
-    func importAIItinerary(inputText: String) async -> Bool {
+    func importAIItinerary(inputText: String, pdfs: [ImportPDF] = []) async -> Bool {
         guard let userId = currentUserId else {
             aiError = "Sign in required."
             return false
         }
 
+        // A PDF is a source in its own right, so text becomes optional once
+        // one is attached.
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 10 else {
-            aiError = "Paste at least a short description, a caption, or a link."
+        guard trimmed.count >= 10 || !pdfs.isEmpty else {
+            aiError = "Paste at least a short description, a caption, or a link, or attach a PDF."
             return false
         }
 
@@ -523,6 +525,7 @@ final class ItineraryViewModel {
                 tripId: trip.id,
                 userId: userId,
                 inputText: trimmed,
+                pdfs: pdfs,
                 startDate: trip.startDate,
                 endDate: trip.endDate
             )

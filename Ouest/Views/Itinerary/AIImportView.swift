@@ -1,10 +1,15 @@
 import SwiftUI
+import PDFKit
+import UniformTypeIdentifiers
 
 /// Paste-anything-AI-extracts-an-itinerary view.
 ///
 /// Users paste:
 ///   • TikTok / Instagram / YouTube / blog URLs (server-side fetches OG tags + page text)
 ///   • Captions / transcripts / their own freeform notes (used directly)
+///
+/// They can also attach PDFs (booking confirmations, an agent's plan, a saved
+/// guide), which are sent whole alongside the text. See `ImportPDF` for the limits.
 ///
 /// On submit, the Edge Function calls Claude, populates `itinerary_days` +
 /// `itinerary_activities`, and we re-fetch the itinerary in the parent ViewModel.
@@ -19,13 +24,22 @@ struct AIImportView: View {
     @State private var appeared = false
     @FocusState private var inputFocused: Bool
     @State private var showConsent = false
+    @State private var pdfs: [ImportPDF] = []
+    @State private var showPDFPicker = false
+    @State private var pdfError: String?
 
     private var trimmed: String {
         inputText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var canImport: Bool {
-        trimmed.count >= 10 && !viewModel.isGeneratingAI
+        (trimmed.count >= 10 || !pdfs.isEmpty) && !viewModel.isGeneratingAI
+    }
+
+    /// A PDF is sent whole and can hold details the plain itinerary consent
+    /// says we never send, so attaching one asks for its own consent.
+    private var consentPurpose: AIConsent.Purpose {
+        pdfs.isEmpty ? .itinerary : .itineraryWithPDFs
     }
 
     private var characterCount: Int { trimmed.count }
@@ -71,8 +85,15 @@ struct AIImportView: View {
             } message: { msg in
                 Text(msg)
             }
-            .aiConsentSheet(isPresented: $showConsent, includesPastedText: true) {
+            .aiConsentSheet(isPresented: $showConsent, includesPastedText: true, purpose: consentPurpose) {
                 runImport()
+            }
+            .fileImporter(
+                isPresented: $showPDFPicker,
+                allowedContentTypes: [.pdf],
+                allowsMultipleSelection: true
+            ) { result in
+                attachPickedPDFs(result)
             }
             .onAppear {
                 withAnimation(OuestTheme.Anim.smooth) {
@@ -119,7 +140,7 @@ struct AIImportView: View {
                     .font(OuestTheme.Typography.screenTitle)
                     .foregroundStyle(OuestTheme.Colors.textPrimary)
             }
-            Text("Drop a link, caption, or quick description and we'll turn it into a real itinerary for \(trip.destination).")
+            Text("Drop a link, caption, PDF or quick description and we'll turn it into a real itinerary for \(trip.destination).")
                 .font(.subheadline)
                 .foregroundStyle(OuestTheme.Colors.textSecondary)
         }
@@ -142,6 +163,7 @@ struct AIImportView: View {
                 sourcePill("Reels",            icon: "film.fill")
                 sourcePill("YouTube",          icon: "play.tv.fill")
                 sourcePill("Your own notes",   icon: "note.text")
+                sourcePill("PDFs",             icon: "doc.richtext.fill")
             }
         }
         .fadeSlideIn(isVisible: appeared, delay: 0.05)
@@ -252,18 +274,115 @@ struct AIImportView: View {
 
             // Character count + helper line
             HStack(spacing: OuestTheme.Spacing.xs) {
-                Image(systemName: characterCount < 10 ? "info.circle" : "checkmark.circle.fill")
+                Image(systemName: inputHelperIsReady ? "checkmark.circle.fill" : "info.circle")
                     .font(.caption2)
-                    .foregroundStyle(characterCount < 10 ? OuestTheme.Colors.textSecondary : OuestTheme.Colors.success)
-                Text(characterCount < 10
-                     ? "Paste at least a short caption or link"
-                     : "\(characterCount) characters — looks good")
+                    .foregroundStyle(inputHelperIsReady ? OuestTheme.Colors.success : OuestTheme.Colors.textSecondary)
+                Text(inputHelperText)
                     .font(OuestTheme.Typography.micro)
                     .foregroundStyle(OuestTheme.Colors.textSecondary)
                 Spacer()
             }
+
+            pdfSection
         }
         .fadeSlideIn(isVisible: appeared, delay: 0.1)
+    }
+
+    private var inputHelperIsReady: Bool {
+        characterCount >= 10 || !pdfs.isEmpty
+    }
+
+    private var inputHelperText: String {
+        if characterCount >= 10 { return "\(characterCount) characters — looks good" }
+        if pdfs.count == 1 { return "PDF attached. Notes are optional." }
+        if pdfs.count > 1 { return "\(pdfs.count) PDFs attached. Notes are optional." }
+        return "Paste at least a short caption or link, or add a PDF"
+    }
+
+    // MARK: - PDFs
+
+    private var pdfSection: some View {
+        VStack(alignment: .leading, spacing: OuestTheme.Spacing.sm) {
+            ForEach(pdfs) { pdf in
+                ImportPDFRow(pdf: pdf) { remove(pdf) }
+                    .transition(.opacity)
+            }
+
+            if pdfs.count < ImportPDF.maxFiles {
+                Button {
+                    inputFocused = false
+                    showPDFPicker = true
+                } label: {
+                    Label(pdfs.isEmpty ? "Add a PDF" : "Add another PDF", systemImage: "doc.badge.plus")
+                        .font(OuestTheme.Typography.body.weight(.semibold))
+                        .foregroundStyle(OuestTheme.Colors.brandInk)
+                        .frame(maxWidth: .infinity, minHeight: OuestTheme.Layout.controlHeight)
+                        .background(
+                            RoundedRectangle(cornerRadius: OuestTheme.Radius.md, style: .continuous)
+                                .strokeBorder(OuestTheme.Colors.brandOutline, lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pressEffect()
+            }
+
+            if let pdfError {
+                Label(pdfError, systemImage: "exclamationmark.circle")
+                    .font(OuestTheme.Typography.caption)
+                    .foregroundStyle(OuestTheme.Colors.errorInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text("Booking confirmations, an agent's plan or a saved guide. Up to \(ImportPDF.maxFiles) PDFs, \(ImportPDF.maxTotalPages) pages and \(ImportPDF.maxTotalBytes / (1024 * 1024)) MB in total.")
+                .font(OuestTheme.Typography.caption)
+                .foregroundStyle(OuestTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, OuestTheme.Spacing.xs)
+    }
+
+    private func attachPickedPDFs(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result else {
+            // Backing out of the picker is not an error worth showing.
+            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
+                reject(ImportPDF.Rejection.unreadable)
+            }
+            return
+        }
+
+        var attached = pdfs
+        var firstRejection: Error?
+        for url in urls {
+            do {
+                attached.append(try ImportPDF.load(from: url, alreadyAttached: attached))
+            } catch {
+                // Keep going: one bad file shouldn't drop the good ones picked with it.
+                firstRejection = firstRejection ?? error
+            }
+        }
+
+        if attached.count > pdfs.count { HapticFeedback.selection() }
+        withAnimation(OuestTheme.Anim.quick) {
+            pdfs = attached
+            pdfError = nil
+        }
+        if let firstRejection { reject(firstRejection) }
+    }
+
+    private func reject(_ error: Error) {
+        HapticFeedback.error()
+        withAnimation(OuestTheme.Anim.quick) {
+            pdfError = error.localizedDescription
+        }
+    }
+
+    private func remove(_ pdf: ImportPDF) {
+        HapticFeedback.light()
+        withAnimation(OuestTheme.Anim.quick) {
+            pdfs.removeAll { $0.id == pdf.id }
+            pdfError = nil
+        }
     }
 
     // MARK: - Import Button
@@ -273,7 +392,7 @@ struct AIImportView: View {
             title: existingDaysCount > 0 ? "Replace with imported itinerary" : "Import itinerary",
             isLoading: viewModel.isGeneratingAI
         ) {
-            if AIConsent.hasConsented(authViewModel.currentUser?.id) {
+            if AIConsent.hasConsented(authViewModel.currentUser?.id, for: consentPurpose) {
                 runImport()
             } else {
                 inputFocused = false
@@ -287,7 +406,7 @@ struct AIImportView: View {
 
     private func runImport() {
         Task {
-            let success = await viewModel.importAIItinerary(inputText: trimmed)
+            let success = await viewModel.importAIItinerary(inputText: trimmed, pdfs: pdfs)
             if success {
                 dismiss()
             }
@@ -330,7 +449,10 @@ struct AIImportView: View {
                 "Building your day-by-day plan…",
                 "Adding final touches…",
             ],
-            estimatedDuration: 32
+            // Claude reads every page of an attached PDF, so those imports
+            // run well past the text-only window.
+            estimatedDuration: pdfs.isEmpty ? 32 : 90,
+            durationHint: pdfs.isEmpty ? AIProgressView.defaultDurationHint : "PDFs can take a minute or two"
         )
     }
 
@@ -351,6 +473,86 @@ struct AIImportView: View {
             get: { viewModel.aiError != nil },
             set: { if !$0 { viewModel.aiError = nil } }
         )
+    }
+}
+
+// MARK: - Attached PDF row
+
+/// One attached PDF: first-page thumbnail, name, page count and size, with a
+/// remove button.
+private struct ImportPDFRow: View {
+    let pdf: ImportPDF
+    let onRemove: () -> Void
+
+    @State private var thumbnail: UIImage?
+
+    private var detail: String {
+        let pages = pdf.pageCount == 1 ? "1 page" : "\(pdf.pageCount) pages"
+        return "\(pages) · \(Int64(pdf.byteCount).formatted(.byteCount(style: .file)))"
+    }
+
+    var body: some View {
+        HStack(spacing: OuestTheme.Spacing.md) {
+            HStack(spacing: OuestTheme.Spacing.md) {
+                preview
+                VStack(alignment: .leading, spacing: OuestTheme.Spacing.xxs) {
+                    Text(pdf.fileName)
+                        .font(OuestTheme.Typography.body.weight(.semibold))
+                        .foregroundStyle(OuestTheme.Colors.textPrimary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    Text(detail)
+                        .font(OuestTheme.Typography.caption)
+                        .foregroundStyle(OuestTheme.Colors.textSecondary)
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(OuestTheme.Icon.control)
+                    .foregroundStyle(OuestTheme.Colors.textTertiary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(pdf.fileName)")
+        }
+        .padding(.leading, OuestTheme.Spacing.md)
+        .padding(.vertical, OuestTheme.Spacing.sm)
+        .background(OuestTheme.Colors.fill)
+        .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.md, style: .continuous))
+        .task(id: pdf.id) {
+            // Rendering the first page is cheap at this size and makes it
+            // obvious which document was picked.
+            thumbnail = PDFDocument(data: pdf.data)?
+                .page(at: 0)?
+                .thumbnail(of: CGSize(width: 72, height: 96), for: .mediaBox)
+        }
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        if let thumbnail {
+            Image(uiImage: thumbnail)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 36, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.sm, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: OuestTheme.Radius.sm, style: .continuous)
+                        .strokeBorder(OuestTheme.Colors.border, lineWidth: 1)
+                }
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: "doc.richtext")
+                .font(OuestTheme.Icon.control)
+                .foregroundStyle(OuestTheme.Colors.brandInk)
+                .frame(width: 36, height: 48)
+                .accessibilityHidden(true)
+        }
     }
 }
 

@@ -111,7 +111,7 @@ struct ItineraryView: View {
                                 HapticFeedback.light()
                                 viewModel.showAIImport = true
                             } label: {
-                                Label("Import from link or text", systemImage: "wand.and.stars")
+                                Label("Import from link, text or PDF", systemImage: "wand.and.stars")
                             }
                         } label: {
                             Image(systemName: "sparkles")

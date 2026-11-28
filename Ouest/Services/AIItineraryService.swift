@@ -5,7 +5,7 @@ import Supabase
 ///
 /// Two modes:
 ///   - `generate(...)` — given destination/dates/preferences, ask Claude for a full itinerary
-///   - `import(...)`   — given a URL, blog post, or freeform description, extract an itinerary
+///   - `import(...)`   — given a URL, blog post, freeform description, or attached PDFs, extract an itinerary
 ///
 /// The Edge Function inserts days and activities directly using the service role key,
 /// so the caller doesn't need to do any extra DB writes — just refetch after the call returns.
@@ -40,6 +40,7 @@ enum AIItineraryService {
         tripId: UUID,
         userId: UUID,
         inputText: String,
+        pdfs: [ImportPDF] = [],
         startDate: Date? = nil,
         endDate: Date? = nil
     ) async throws -> AIItineraryResponse {
@@ -48,9 +49,25 @@ enum AIItineraryService {
             userId: userId,
             inputText: inputText,
             startDate: startDate.map { Self.isoDate($0) },
-            endDate: endDate.map { Self.isoDate($0) }
+            endDate: endDate.map { Self.isoDate($0) },
+            pdfs: pdfs.isEmpty ? nil : pdfs.map {
+                .init(fileName: $0.fileName, data: $0.data.base64EncodedString())
+            }
         )
-        return try await invoke(payload: payload)
+        do {
+            return try await invoke(payload: payload)
+        } catch let error as URLError where !pdfs.isEmpty {
+            // A PDF makes this the one large upload in the app, so a dropped
+            // connection is the likely failure. Say so instead of surfacing
+            // the raw URL loading error.
+            throw AIItineraryError.failed(
+                message: error.code == .timedOut
+                    ? "Uploading your PDF took too long. Check your connection and try again."
+                    : "Your PDF couldn't be uploaded. Check your connection and try again."
+            )
+        } catch FunctionsError.httpError(413, _) {
+            throw AIItineraryError.failed(message: ImportPDF.Rejection.tooLarge.localizedDescription)
+        }
     }
 
     // MARK: - Invoke

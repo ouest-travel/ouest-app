@@ -137,6 +137,14 @@ struct ImportItineraryPayload: Codable, Sendable {
     let inputText: String
     let startDate: String?
     let endDate: String?
+    /// Attached PDFs, base64 encoded. Nil (and so left out of the JSON) when
+    /// the import is text only.
+    var pdfs: [PDFAttachment]?
+
+    struct PDFAttachment: Codable, Sendable {
+        let fileName: String
+        let data: String
+    }
 }
 
 // MARK: - Response
