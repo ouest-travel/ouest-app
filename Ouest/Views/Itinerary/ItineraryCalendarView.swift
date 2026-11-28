@@ -133,7 +133,9 @@ struct ItineraryCalendarView: View {
 
     private var weekdayRow: some View {
         LazyVGrid(columns: columns, spacing: 0) {
-            ForEach(weekdaySymbols, id: \.self) { symbol in
+            // Identify by position: the very short symbols repeat ("T", "S"),
+            // and duplicate ids made SwiftUI drop Thursday and Saturday.
+            ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
                 Text(symbol)
                     .font(OuestTheme.Typography.micro)
                     .foregroundStyle(OuestTheme.Colors.textSecondary)
