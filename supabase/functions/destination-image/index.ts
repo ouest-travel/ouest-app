@@ -52,6 +52,51 @@ function normalise(destination: string): string {
   return destination.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+/// Place names that contain a joining word themselves, written without
+/// accents and with "and" (never "&"). A destination that mentions one is
+/// searched as typed instead of being split into cities.
+const COMPOUND_PLACES = [
+  // Countries and territories (ISO 3166)
+  "antigua and barbuda",
+  "ascension and tristan",
+  "bosnia and herzegovina",
+  "eustatius and saba",
+  "heard and mcdonald",
+  "heard island and mcdonald",
+  "kitts and nevis",
+  "pierre and miquelon",
+  "sao tome and principe",
+  "south georgia and",
+  "svalbard and jan mayen",
+  "trinidad and tobago",
+  "turks and caicos",
+  "vincent and grenadines",
+  "vincent and the grenadines",
+  "wallis and futuna",
+  // Regions people travel to by name
+  "andaman and nicobar",
+  "jammu and kashmir",
+  "lewis and harris",
+  "newfoundland and labrador",
+];
+
+/// What to ask Unsplash for. A multi-city destination ("Paris and Barcelona")
+/// has no photo of its own and comes back as an unrelated image, so search
+/// for the first city, where the trip starts. Commas are left alone: they
+/// usually separate a city from its country ("Paris, France").
+function photoQuery(destination: string): string {
+  const typed = destination.trim().replace(/\s+/g, " ");
+  const plain = typed
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/\s*&\s*/g, " and ");
+  if (COMPOUND_PLACES.some((name) => plain.includes(name))) return typed;
+
+  const first = typed.split(/\s+and\s+|\s*[&/+→]\s*/i)[0].trim();
+  return first.length > 0 ? first : typed;
+}
+
 function withUtm(url: string): string {
   return url.includes("?") ? `${url}&${UTM}` : `${url}?${UTM}`;
 }
@@ -119,7 +164,7 @@ async function resolveImage(
     if (age < NOT_FOUND_TTL_MS) return null;
   }
 
-  const image = await searchUnsplash(destination, accessKey);
+  const image = await searchUnsplash(photoQuery(destination), accessKey);
 
   const { error: cacheError } = await admin.from("destination_images").upsert({
     query: key,
