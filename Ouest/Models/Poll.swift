@@ -428,29 +428,71 @@ enum PlaceMatch {
         }
     }
 
+    /// How close two differently worded names have to sit before they count
+    /// as one place. Much tighter than `maxDistance`, because the wording
+    /// proves less.
+    static let sameSpotDistance: CLLocationDistance = 200
+
+    /// Words that say what kind of place something is, not which one. The
+    /// map translates them, so "Musée Rodin" comes back as "Rodin Museum" on
+    /// an English phone, and two names cannot be asked to share them.
+    private static let kindWords: Set<String> = [
+        "museum", "musee", "museo", "national", "nacional", "nazionale",
+        "hotel", "hostel", "cafe", "caffe", "restaurant", "restaurante", "ristorante", "bistro", "brasserie",
+        "park", "parc", "parque", "parco", "garden", "gardens", "jardin", "jardins", "giardino",
+        "church", "eglise", "iglesia", "chiesa", "cathedral", "cathedrale", "catedral", "basilica", "basilique",
+        "market", "marche", "mercado", "mercato", "palace", "palais", "palacio", "palazzo",
+        "saint", "sainte", "santa", "santo", "place", "plaza", "piazza", "square",
+        "tower", "tour", "torre", "bridge", "pont", "ponte", "puente", "street", "calle",
+    ]
+
+    /// The words that say which place a name is about: "rodin" in both
+    /// "Musée Rodin" and "Rodin Museum". Short words are left out, since
+    /// they are mostly "de", "the" and "at".
+    static func subject(of name: String) -> Set<String> {
+        Set(words(name).filter { $0.count >= 4 && !kindWords.contains($0) })
+    }
+
+    /// True when two names are about the same thing in different words or
+    /// another language: one name's subject holds all of the other's. Looser
+    /// than `namesAgree`, so it only counts between places at the same spot.
+    static func namesShareSubject(_ first: String, _ second: String) -> Bool {
+        let a = subject(of: first), b = subject(of: second)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        return a.isSubset(of: b) || b.isSubset(of: a)
+    }
+
     static func distance(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> CLLocationDistance {
         CLLocation(latitude: a.latitude, longitude: a.longitude)
             .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
     }
 
     /// True when the group already has this place, in the poll or in the
-    /// itinerary. Planned stops are often titled "Dinner at Breizh Café", so
-    /// the names only have to agree, but the spot has to be the same one.
+    /// itinerary. Planned stops are often titled "Dinner at Breizh Café" and
+    /// an imported itinerary places them only roughly, so agreeing names
+    /// count across `maxDistance`. A stop worded differently ("The Louvre"
+    /// for "Musée du Louvre") counts when it is the same kind of place at
+    /// the same spot, which keeps the hotel beside the Louvre on offer.
     static func isAlreadyKnown(_ place: PollPlace, as known: PollPlace) -> Bool {
-        namesAgree(place.name, known.name)
-            && distance(
-                CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude),
-                CLLocationCoordinate2D(latitude: known.latitude, longitude: known.longitude)
-            ) <= 200
+        let apart = distance(
+            CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude),
+            CLLocationCoordinate2D(latitude: known.latitude, longitude: known.longitude)
+        )
+        if namesAgree(place.name, known.name) { return apart <= maxDistance }
+        return place.category == known.category
+            && apart <= sameSpotDistance
+            && namesShareSubject(place.name, known.name)
     }
 
     /// A suggestion counts as real only when the map has a place of that
-    /// name near where the suggestion said it was.
+    /// name near where the suggestion said it was. The map may word the name
+    /// its own way, so right at the stated spot a shared subject is enough.
     static func confirms(
         _ candidate: PlaceCandidate, mapName: String, mapCoordinate: CLLocationCoordinate2D
     ) -> Bool {
-        namesAgree(candidate.name, mapName)
-            && distance(candidate.coordinate, mapCoordinate) <= maxDistance
+        let apart = distance(candidate.coordinate, mapCoordinate)
+        if namesAgree(candidate.name, mapName) { return apart <= maxDistance }
+        return apart <= sameSpotDistance && namesShareSubject(candidate.name, mapName)
     }
 }
 

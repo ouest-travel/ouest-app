@@ -913,6 +913,36 @@ struct PollModelTests {
         #expect(!PlaceMatch.confirms(candidate, mapName: "Le Mary Celeste", mapCoordinate: nearby))
     }
 
+    @Test("A place the map names in its own words is still confirmed, but only at the stated spot")
+    func confirmationAcceptsTheMapsWording() {
+        // On an English phone the map answers "Musée Rodin" with "Rodin
+        // Museum". Dropping those cost three of eight AI suggestions in Paris.
+        let rodin = PlaceCandidate(name: "Musée Rodin", latitude: 48.8553, longitude: 2.3158, tripIds: [])
+        let atTheSpot = CLLocationCoordinate2D(latitude: 48.8554, longitude: 2.3159)
+        let sixHundredMetresOff = CLLocationCoordinate2D(latitude: 48.8607, longitude: 2.3158)
+
+        #expect(PlaceMatch.confirms(rodin, mapName: "Rodin Museum", mapCoordinate: atTheSpot))
+        // Different wording proves less than the same name, so it is not
+        // given the wide margin an exact name gets.
+        #expect(!PlaceMatch.confirms(rodin, mapName: "Rodin Museum", mapCoordinate: sixHundredMetresOff))
+
+        #expect(PlaceMatch.namesShareSubject("Musée de l'Orangerie", "Orangerie Museum"))
+        #expect(PlaceMatch.namesShareSubject("Musée Picasso Paris", "Musée national Picasso-Paris"))
+    }
+
+    @Test("Two places of the same kind side by side are not taken for each other")
+    func sharedKindWordIsNotASharedSubject() {
+        // "Hôtel" and "Café" say what a place is, not which one. If they
+        // counted, a made-up hotel would be confirmed by the real one next door.
+        let hotel = PlaceCandidate(name: "Hôtel Jeanne d'Arc", latitude: 48.8553, longitude: 2.3620, tripIds: [])
+        let nextDoor = CLLocationCoordinate2D(latitude: 48.8554, longitude: 2.3621)
+
+        #expect(!PlaceMatch.confirms(hotel, mapName: "Hôtel de Jobo", mapCoordinate: nextDoor))
+        #expect(!PlaceMatch.namesShareSubject("Café de Flore", "Les Deux Magots"))
+        // A name with nothing but kind words and short words has no subject.
+        #expect(!PlaceMatch.namesShareSubject("Le Café", "Le Café du Parc"))
+    }
+
     @Test("A run for one kind of place only offers that kind")
     func kindAcceptsMatchingPlaces() {
         #expect(PlaceSuggestionKind.food.accepts(.restaurant))
@@ -1037,6 +1067,45 @@ struct PollModelTests {
         ], for: GroupInterests(memberInterests: []), excluding: [inPoll, planned])
 
         #expect(ranked.map(\.place.name) == ["Chez Janou"])
+    }
+
+    @Test("A planned stop the itinerary placed roughly still keeps its place off the list")
+    func knownPlaceToleratesRoughCoordinates() {
+        // An imported itinerary put "Dinner at Chez Gladines" about 330 m
+        // from where the map has the restaurant, and it was offered again.
+        let planned = PollPlace(
+            name: "Dinner at Chez Gladines", address: nil, latitude: 48.8313, longitude: 2.3524, category: .food
+        )
+        let onTheMap = PollPlace(
+            name: "Chez Gladines", address: nil, latitude: 48.8286, longitude: 2.3506, category: .food
+        )
+        // Another branch across town is a different dinner.
+        let otherBranch = PollPlace(
+            name: "Chez Gladines", address: nil, latitude: 48.8530, longitude: 2.3390, category: .food
+        )
+
+        #expect(PlaceMatch.isAlreadyKnown(onTheMap, as: planned))
+        #expect(!PlaceMatch.isAlreadyKnown(otherBranch, as: planned))
+    }
+
+    @Test("A planned sight is recognised under the map's name, without hiding the hotel named after it")
+    func knownPlaceAcceptsAnotherWording() {
+        let louvre = PollPlace(
+            name: "The Louvre", address: nil, latitude: 48.8606, longitude: 2.3376, category: .activity
+        )
+        let sacreCoeur = PollPlace(
+            name: "Sacré-Cœur & Place du Tertre", address: nil,
+            latitude: 48.8867, longitude: 2.3431, category: .activity
+        )
+        func place(_ name: String, _ latitude: Double, _ longitude: Double, _ category: ActivityCategory) -> PollPlace {
+            PollPlace(name: name, address: nil, latitude: latitude, longitude: longitude, category: category)
+        }
+
+        #expect(PlaceMatch.isAlreadyKnown(place("Musée du Louvre", 48.8611, 2.3364, .activity), as: louvre))
+        #expect(PlaceMatch.isAlreadyKnown(place("Sacré-Cœur Basilica", 48.8867, 2.3430, .activity), as: sacreCoeur))
+        // Planning the museum is no reason to keep the hotel out of a poll
+        // about where to stay.
+        #expect(!PlaceMatch.isAlreadyKnown(place("Hôtel du Louvre", 48.8611, 2.3364, .accommodation), as: louvre))
     }
 
     @Test("Each suggestion says where it came from, and AI is never passed off as a traveller's pick")
