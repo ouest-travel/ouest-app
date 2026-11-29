@@ -384,7 +384,7 @@ enum PackingSuitcaseScene {
 
     /// The shapes a packing item can turn into.
     enum Prop {
-        case trainers, bottle, pills, wallet, passport, boardingPass, charger, adapter, earbuds, washBag, shirt, box
+        case bottle, pills, wallet, passport, boardingPass, charger, adapter, earbuds, washBag, shirt, box
         case glassesCase, camera, book, umbrella
 
         /// Picks a prop from the item's title first, then its category.
@@ -392,7 +392,6 @@ enum PackingSuitcaseScene {
         /// rule that hits wins, so "water bottle" lands before "water".
         static func matching(title: String, category: PackingCategory) -> Prop {
             let rules: [(Prop, [String])] = [
-                (.trainers, ["shoe", "trainer", "sneaker", "boot", "sandal", "heel"]),
                 (.bottle, ["bottle", "water"]),
                 (.pills, ["medication", "medicine", "pill", "tablet", "vitamin"]),
                 (.wallet, ["wallet", "card", "purse"]),
@@ -497,49 +496,6 @@ enum PackingSuitcaseScene {
                 entity.addChild(cable)
             }
             shape = .generateBox(size: [0.056, size.y, 0.03]).offsetBy(translation: [0.013, 0, 0])
-        case .trainers:
-            // A pair of trainers side by side, toes toward +z (the camera).
-            // Each shoe: a pale rubber wedge sole with a rounded toe, an
-            // upper that tapers to the toe box and rises into a heel
-            // counter, a lace panel with eyelets, and a blue side stripe.
-            let rubber = materials.plastic(tint: UIColor(red: 0.90, green: 0.89, blue: 0.85, alpha: 1), roughness: 0.85)
-            let upper = materials.fabric(tint: UIColor(red: 0.97, green: 0.96, blue: 0.93, alpha: 1))
-            let panel = materials.fabric(tint: UIColor(red: 0.84, green: 0.85, blue: 0.86, alpha: 1))
-            let eyelet = materials.plastic(tint: UIColor(white: 0.18, alpha: 1), roughness: 0.5)
-            let stripe = materials.plastic(tint: UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1), roughness: 0.6)
-            let soleHeight: Float = 0.009
-
-            func trainer() -> ModelEntity {
-                let shoe = rounded([0.022, soleHeight, 0.052], 0.0042, rubber)
-                let toeRound = ModelEntity(mesh: .generateCylinder(height: soleHeight, radius: 0.011), materials: [rubber])
-                toeRound.position = [0, 0, 0.016]
-                shoe.addChild(toeRound)
-                // Upper: body, lower toe box, taller heel counter.
-                shoe.addChild(part([0.018, 0.016, 0.034], 0.006, upper, at: [0, soleHeight / 2 + 0.008, -0.004]))
-                shoe.addChild(part([0.017, 0.011, 0.02], 0.0055, upper, at: [0, soleHeight / 2 + 0.0055, 0.015]))
-                shoe.addChild(part([0.018, 0.021, 0.011], 0.0045, upper, at: [0, soleHeight / 2 + 0.0105, -0.018]))
-                // Lace panel with three pairs of eyelets.
-                let top = soleHeight / 2 + 0.016
-                shoe.addChild(part([0.01, 0.0025, 0.02], 0.001, panel, at: [0, top, 0.002]))
-                for z: Float in [-0.005, 0.002, 0.009] {
-                    for x: Float in [-0.0035, 0.0035] {
-                        let dot = ModelEntity(mesh: .generateSphere(radius: 0.0012), materials: [eyelet])
-                        dot.position = [x, top + 0.0012, z]
-                        shoe.addChild(dot)
-                    }
-                }
-                // Side stripe on both faces, rising toward the heel.
-                for x: Float in [-0.0095, 0.0095] {
-                    shoe.addChild(part([0.0015, 0.0045, 0.022], 0.0007, stripe, at: [x, soleHeight / 2 + 0.0075, -0.004], turned: 0.32, axis: [1, 0, 0]))
-                }
-                return shoe
-            }
-
-            entity = trainer()
-            let right = trainer()
-            right.position = [0.027, 0, 0]
-            entity.addChild(right)
-            shape = .generateBox(size: [0.052, 0.03, 0.056]).offsetBy(translation: [0.0135, 0.012, 0])
         case .box:
             // A small cardboard box with a strip of tape.
             let size: SIMD3<Float> = [0.036, 0.034, 0.036]
@@ -691,15 +647,13 @@ enum PackingSuitcaseScene {
             shape = .generateBox(size: [0.072, 0.019, 0.019])
         }
         entity.components.set(CollisionComponent(shapes: [shape]))
-        entity.scale = SIMD3<Float>(repeating: kind == .trainers ? trainersScale : propScale)
+        entity.scale = SIMD3<Float>(repeating: propScale)
         return entity
     }
 
     /// Props are modelled at real-world size and shown larger than life so
-    /// they read at phone size; a dozen still fit in two layers. Trainers
-    /// get a little more so a pair stays as long as a passport is tall.
+    /// they read at phone size; a dozen still fit in two layers.
     static let propScale: Float = 1.2
-    static let trainersScale: Float = 1.3
 
     static func propPhysics() -> PhysicsMaterialResource {
         .generate(staticFriction: 1.0, dynamicFriction: 0.9, restitution: 0.22)

@@ -189,14 +189,11 @@ final class SuitcaseMotion {
             let x = Float.random(in: -w * 0.36 ... w * 0.36)
             let z = Float.random(in: -d * 0.32 ... d * 0.20)
             entity.position = [x, PackingSuitcaseScene.dropHeight, z]
-            // Trainers keep their toes toward the camera so they read as shoes.
-            let yaw: Float = kind == .trainers ? 0.35 : .pi
-            let tumble: Float = kind == .trainers ? 1.2 : 3
-            entity.orientation = simd_quatf(angle: Float.random(in: -yaw ... yaw), axis: [0, 1, 0])
+            entity.orientation = simd_quatf(angle: Float.random(in: -.pi ... .pi), axis: [0, 1, 0])
                 * simd_quatf(angle: Float.random(in: -0.25...0.25), axis: [1, 0, 0])
             entity.components.set(PhysicsMotionComponent(
                 linearVelocity: [Float.random(in: -0.08...0.08), 0, Float.random(in: -0.06...0.06)],
-                angularVelocity: SIMD3<Float>.random(in: -tumble...tumble)
+                angularVelocity: SIMD3<Float>.random(in: -3...3)
             ))
             var body = PhysicsBodyComponent(
                 massProperties: .init(mass: 0.12),
