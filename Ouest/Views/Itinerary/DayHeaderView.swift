@@ -118,7 +118,9 @@ struct DayHeaderView: View {
     private var formattedCost: String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
-        formatter.currencyCode = "USD"
+        // Day totals are shown in the trip's currency, matching the
+        // Estimated Total bar and the calendar view.
+        formatter.currencyCode = viewModel.trip.currency ?? "USD"
         return formatter.string(from: NSNumber(value: day.totalCost)) ?? ""
     }
 }
