@@ -11,6 +11,18 @@ collections it points to. Researched October 2026.
 | `DESIGN.md` | repo root | The DESIGN.md convention (Google Labs, popularised by Refero Styles, designmd.me and typeui.sh on designeer's Build page) gives agents exact visual constraints. Ours is generated from `Theme.swift` and the colorsets. |
 | `ios-design` skill | `.claude/skills/ios-design/` | HIG non-negotiables and SwiftUI craft, wired to `OuestTheme` tokens. Inspired by `ebuntario/apple-hig`, `wshobson/mobile-ios-design` and petekp's SwiftUI playbook. |
 | `design-critique` skill | `.claude/skills/design-critique/` | Structured 9-lens critique with prioritised fixes, modelled on the `visual-critique` plugin in `Owl-Listener/designer-skills`. |
+| `deslop-ui` skill | `.claude/skills/deslop-ui/` | Rules for removing generic AI-looking UI: less text, fewer borders and badges, clearer layout. Unmodified copy of [gwevans/skills](https://github.com/gwevans/skills) at commit `bccaa78` (added December 2026). |
+
+`deslop-ui` is written for web apps, and it defers to project rules where they
+conflict. In the iOS app, `DESIGN.md` wins. In particular:
+
+- Destination gradients, `MeshGradientHeader` and the medal effects are part of
+  the brand, so its "no glows, gradients" rule doesn't remove them.
+- Its rules on URLs for tabs, HTML inputs, tooltips, scrollbars and the
+  14-inch-laptop fold apply to `web/` only.
+
+To update it, copy the newer `skills/deslop-ui/SKILL.md` over ours and change
+the commit above.
 
 ## Worth installing locally (optional)
 
