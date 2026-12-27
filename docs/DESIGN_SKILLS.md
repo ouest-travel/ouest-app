@@ -24,6 +24,28 @@ conflict. In the iOS app, `DESIGN.md` wins. In particular:
 To update it, copy the newer `skills/deslop-ui/SKILL.md` over ours and change
 the commit above.
 
+## Reference design systems (new work)
+
+When new UI needs a pattern that `DESIGN.md` doesn't cover, check how an
+established design system handles it instead of guessing. List suggested by
+[@maxinspo](https://x.com/maxinspo/status/2136754550472056863), December 2026.
+
+| System | Look here for |
+|---|---|
+| [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/) | Start here for the iOS app: layout, typography, navigation, accessibility |
+| [Google Material 3](https://m3.material.io/) | Responsive and adaptive layouts, component states |
+| [Atlassian](https://atlassian.design/) | Spacing rhythm, collaboration patterns, UI copy |
+| [Microsoft Fluent 2](https://fluent2.microsoft.design/) | Spacing and how design tokens are structured |
+| [IBM Carbon](https://www.carbondesignsystem.com/) | Grids, spacing tokens, data-heavy screens, charts |
+| [Ant Design](https://ant.design/) | Forms, tables and dashboard grids (`web/` only) |
+
+- Borrow the reasoning, not the look. Translate it into `OuestTheme` tokens
+  and native SwiftUI components.
+- Keep our 4pt spacing scale and type scale. Don't mix in another system's.
+- Where they disagree: `DESIGN.md`, then Apple HIG, then the others.
+- If a borrowed pattern adds a token or component, add it to `DESIGN.md`.
+- This is for new work. It isn't a reason to rework existing screens.
+
 ## Worth installing locally (optional)
 
 These are plugins rather than repo files, so each developer installs them in their own Claude Code:
