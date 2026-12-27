@@ -8,7 +8,7 @@ plus a small landing/link-preview site in `web/`. Architecture: `docs/ARCHITECTU
 - Read `DESIGN.md` before any UI work. It is the spec for tokens, components and motion.
 - Building or restyling SwiftUI: use the `ios-design` skill.
 - Reviewing or polishing an existing screen: use the `design-critique` skill.
-- Removing generic AI-looking UI or trimming a busy screen: use the `deslop-ui` skill. `DESIGN.md` wins where they conflict.
+- Building new UI: also consider the `deslop-ui` skill. It is guidance for new work, not a reason to rework existing screens unless asked. `DESIGN.md` wins where they conflict.
 - External design skills we evaluated and how to install them: `docs/DESIGN_SKILLS.md`.
 
 ## Commands
