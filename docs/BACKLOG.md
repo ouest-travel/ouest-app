@@ -2,8 +2,7 @@
 
 ## Built, not shipped
 
-- **My Pins** and the **first-run tutorial**. My Pins needs
-  `supabase/migrations/00043_saved_places.sql` applied to the live database.
+- **My Pins** and the **first-run tutorial**.
 
 ## Later
 
