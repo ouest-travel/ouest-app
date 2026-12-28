@@ -77,6 +77,20 @@ struct ItineraryDay: Codable, Identifiable, Sendable {
         (activities ?? []).filter(\.hasCoordinates).count
     }
 
+    /// True when the day is dated before the trip starts or after it ends,
+    /// which happens when the dates are shortened and the day has plans.
+    func isOutside(_ trip: Trip, calendar: Calendar = .current) -> Bool {
+        guard let date, let start = trip.startDate, let end = trip.endDate else { return false }
+        return calendar.compare(date, to: start, toGranularity: .day) == .orderedAscending
+            || calendar.compare(date, to: end, toGranularity: .day) == .orderedDescending
+    }
+
+    /// Nothing the group would miss. Activities that failed to load (`nil`)
+    /// count as content, so an unknown day is never removed.
+    var isBlank: Bool {
+        activities?.isEmpty == true && (title ?? "").isEmpty && (notes ?? "").isEmpty
+    }
+
     /// Color for the day's route on the map (cycles through 8-color palette by dayNumber)
     var routeColor: Color {
         let palette: [UInt] = [
@@ -133,5 +147,44 @@ struct UpdateDayOrderPayload: Codable, Sendable {
     enum CodingKeys: String, CodingKey {
         case dayNumber = "day_number"
         case date
+    }
+}
+
+// MARK: - Cost totals
+
+/// A sum of activity costs in one display currency. Anything without an
+/// exchange rate stays in its own currency rather than being added as if equal.
+struct CostTotal: Equatable {
+    var amount: Double = 0
+    var unconverted: [String: Double] = [:]
+    var isConverted = false
+
+    /// `rates` maps a currency code to the value of one unit in `currency`.
+    init(_ activities: [Activity], in currency: String, rates: [String: Double]) {
+        for activity in activities {
+            guard let cost = activity.costEstimate, cost > 0 else { continue }
+            let code = activity.currency ?? "USD"
+            if code == currency {
+                amount += cost
+            } else if let rate = rates[code] {
+                amount += cost * rate
+                isConverted = true
+            } else {
+                unconverted[code, default: 0] += cost
+            }
+        }
+    }
+
+    var isZero: Bool { amount == 0 && unconverted.isEmpty }
+
+    /// "≈ A$95.00" when converted; "A$20.00 + JP¥9,000" when a rate is missing.
+    func text(in currency: String) -> String {
+        func money(_ value: Double, _ code: String) -> String {
+            value.formatted(.currency(code: code))
+        }
+        var parts: [String] = []
+        if amount > 0 { parts.append((isConverted ? "≈ " : "") + money(amount, currency)) }
+        parts += unconverted.sorted { $0.key < $1.key }.map { money($0.value, $0.key) }
+        return parts.joined(separator: " + ")
     }
 }

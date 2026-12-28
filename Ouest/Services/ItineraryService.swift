@@ -84,11 +84,10 @@ enum ItineraryService {
         startDate: Date,
         endDate: Date
     ) async throws -> [ItineraryDay] {
-        var calendar = Calendar.current
-        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let calendar = Calendar.current
         var payloads: [CreateDayPayload] = []
-        var current = utcMidnight(sameCalendarDayAs: startDate)
-        let end = utcMidnight(sameCalendarDayAs: endDate)
+        var current = calendar.startOfDay(for: startDate)
+        let end = calendar.startOfDay(for: endDate)
         var dayNumber = 1
 
         while current <= end {
@@ -114,26 +113,45 @@ enum ItineraryService {
     ///   We walk by position, not by `dayNumber`, so legacy rows with gaps in
     ///   their numbering (1, 2, 4 …) still land on consecutive dates.
     /// - New range longer than existing days: append the missing ones.
-    /// - New range shorter: leave extra days in place (non-destructive — we
-    ///   don't delete user activities just because the trip got shorter).
+    /// - New range shorter: keep extra days that have content (we don't delete
+    ///   plans because the trip got shorter). With `removingBlankExtras`, drop
+    ///   the extra days that have none.
+    /// Returns how many days with content now fall after the trip ends.
+    @discardableResult
     static func syncDayDatesToTrip(
         tripId: UUID,
         startDate: Date,
-        endDate: Date
-    ) async throws {
-        var calendar = Calendar.current
-        calendar.timeZone = TimeZone(identifier: "UTC")!
-        let startDay = utcMidnight(sameCalendarDayAs: startDate)
-        let endDay = utcMidnight(sameCalendarDayAs: endDate)
+        endDate: Date,
+        removingBlankExtras: Bool = false
+    ) async throws -> Int {
+        let calendar = Calendar.current
+        let startDay = calendar.startOfDay(for: startDate)
+        let endDay = calendar.startOfDay(for: endDate)
 
-        let existing = try await fetchDays(tripId: tripId).sorted { $0.dayNumber < $1.dayNumber }
+        var existing = try await fetchDays(tripId: tripId).sorted { $0.dayNumber < $1.dayNumber }
+        let totalDaysInRange = (calendar.dateComponents([.day], from: startDay, to: endDay).day ?? 0) + 1
         if existing.isEmpty {
             _ = try await generateDaysForTrip(
                 tripId: tripId,
                 startDate: startDate,
                 endDate: endDate
             )
-            return
+            return 0
+        }
+
+        if removingBlankExtras {
+            let blanks = blankExtras(in: existing, keeping: totalDaysInRange)
+            for day in blanks { try await deleteDay(id: day.id) }
+            existing.removeAll { day in blanks.contains { $0.id == day.id } }
+            // Close the gaps. Ascending order only ever moves into a freed number.
+            for (index, day) in existing.enumerated() where day.dayNumber > index + 1 {
+                try await SupabaseManager.client
+                    .from("itinerary_days")
+                    .update(["day_number": index + 1])
+                    .eq("id", value: day.id)
+                    .execute()
+                existing[index].dayNumber = index + 1
+            }
         }
 
         for (index, day) in existing.enumerated() {
@@ -142,13 +160,13 @@ enum ItineraryService {
                 value: index,
                 to: startDay
             ) else { continue }
-            if !isSameCalendarDay(day.date, newDate) {
+            if day.date.map({ calendar.isDate($0, inSameDayAs: newDate) }) != true {
                 _ = try await updateDayDate(id: day.id, date: newDate)
             }
         }
 
-        let totalDaysInRange = (calendar.dateComponents([.day], from: startDay, to: endDay).day ?? 0) + 1
-        guard totalDaysInRange > existing.count else { return }
+        let keptOutside = existing.dropFirst(totalDaysInRange).filter { !$0.isBlank }.count
+        guard totalDaysInRange > existing.count else { return keptOutside }
 
         // New rows must not collide with `UNIQUE (trip_id, day_number)`, so
         // number them past whatever the highest existing day is.
@@ -167,29 +185,27 @@ enum ItineraryService {
         if !newPayloads.isEmpty {
             _ = try await createDays(newPayloads)
         }
+        return keptOutside
     }
 
-    /// UTC midnight of the *local* calendar day `date` falls on. Day dates are
-    /// encoded as ISO-8601 instants and Postgres keeps only the date part, so
-    /// the instant has to sit at UTC midnight — local midnight east of
-    /// Greenwich serialises as the previous day.
-    private static func utcMidnight(sameCalendarDayAs date: Date) -> Date {
-        var utc = Calendar.current
-        utc.timeZone = TimeZone(identifier: "UTC")!
-        let comps = Calendar.current.dateComponents([.year, .month, .day], from: date)
-        return utc.date(from: comps) ?? utc.startOfDay(for: date)
+    /// Days past the new length of the trip that have nothing in them.
+    static func blankExtras(in days: [ItineraryDay], keeping count: Int) -> [ItineraryDay] {
+        days.sorted { $0.dayNumber < $1.dayNumber }.dropFirst(max(0, count)).filter(\.isBlank)
     }
 
-    /// Compare a decoded `date` column (local midnight) against a UTC-midnight
-    /// target by calendar day, since the two represent the same day with
-    /// different instants.
-    private static func isSameCalendarDay(_ stored: Date?, _ target: Date) -> Bool {
-        guard let stored else { return false }
-        var utc = Calendar.current
-        utc.timeZone = TimeZone(identifier: "UTC")!
-        let a = Calendar.current.dateComponents([.year, .month, .day], from: stored)
-        let b = utc.dateComponents([.year, .month, .day], from: target)
-        return a == b
+    /// Re-parent activities, placing them after what the target day already has.
+    static func moveActivities(_ activities: [Activity], to dayId: UUID, startingAt sortOrder: Int) async throws {
+        for (offset, activity) in activities.enumerated() {
+            struct Move: Encodable {
+                let day_id: UUID
+                let sort_order: Int
+            }
+            try await SupabaseManager.client
+                .from("itinerary_activities")
+                .update(Move(day_id: dayId, sort_order: sortOrder + offset))
+                .eq("id", value: activity.id)
+                .execute()
+        }
     }
 
     /// Close the `dayNumber` gap left by a deleted day so titles stay "Day 1,
@@ -250,9 +266,6 @@ enum ItineraryService {
 
     /// Batch-update dayNumber and date for reordering days
     static func reorderDays(_ updates: [(id: UUID, dayNumber: Int, date: Date?)]) async throws {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-
         for update in updates {
             let payload = UpdateDayOrderPayload(dayNumber: update.dayNumber, date: update.date)
             try await SupabaseManager.client

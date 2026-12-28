@@ -1,4 +1,6 @@
+import UIKit
 import Testing
+import UIKit
 import Foundation
 @testable import Ouest
 
@@ -223,5 +225,164 @@ struct ItineraryModelTests {
         components.month = month
         components.day = day
         return Calendar.current.date(from: components)!
+    }
+}
+
+@Suite("Days after a trip is shortened")
+struct ShortenedTripDayTests {
+    private func date(_ day: Int) -> Date {
+        Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: day))!
+    }
+
+    private func day(_ number: Int, activities: [Activity]? = [], notes: String? = nil) -> ItineraryDay {
+        ItineraryDay(tripId: UUID(), dayNumber: number, date: date(number), notes: notes, activities: activities)
+    }
+
+    /// Shortening a trip must never throw away something the group planned.
+    @Test("Only blank days past the new length are removed")
+    func keepsPlans() {
+        let planned = Activity(dayId: UUID(), title: "Dinner")
+        let days = [
+            day(1),                          // blank but still in range
+            day(2),
+            day(3, activities: [planned]),   // extra with plans
+            day(4, notes: "Checkout"),       // extra with notes
+            day(5, activities: nil),         // extra, contents unknown
+            day(6)                           // extra and blank
+        ]
+        let removed = ItineraryService.blankExtras(in: days, keeping: 2)
+        #expect(removed.map(\.dayNumber) == [6])
+    }
+
+    @Test("The first and last trip days are inside, the next one is outside")
+    func outsideBoundaries() {
+        let trip = Trip(
+            id: UUID(), createdBy: UUID(), title: "Tokyo", destination: "Japan",
+            startDate: date(5), endDate: date(8),
+            status: .planning, isPublic: false, createdAt: nil
+        )
+        #expect(!day(5).isOutside(trip))
+        #expect(!day(8).isOutside(trip))
+        #expect(day(9).isOutside(trip))
+        #expect(day(4).isOutside(trip))
+    }
+}
+
+@Suite("Mixed-currency totals and map pins")
+struct CostTotalTests {
+    private func activity(_ cost: Double, _ currency: String, place: String? = nil) -> Activity {
+        Activity(dayId: UUID(), title: "Stop", locationName: place, costEstimate: cost, currency: currency)
+    }
+
+    /// Yen added to dollars one-for-one overstates a trip a hundredfold.
+    @Test("Other currencies are converted, not added at face value")
+    func converts() {
+        let total = CostTotal([activity(9000, "JPY"), activity(10, "AUD")], in: "AUD", rates: ["JPY": 0.01])
+        #expect(total.amount == 100)
+        #expect(total.isConverted)
+        #expect(total.unconverted.isEmpty)
+    }
+
+    @Test("Without a rate the amount stays in its own currency")
+    func keepsUnconverted() {
+        let total = CostTotal([activity(9000, "JPY"), activity(10, "AUD")], in: "AUD", rates: [:])
+        #expect(total.amount == 10)
+        #expect(total.unconverted == ["JPY": 9000])
+        #expect(!total.isConverted)
+    }
+
+    @Test("A pin names the place, falling back to the title")
+    func pinLabel() {
+        #expect(activity(1, "JPY", place: "Abura Soba").pinLabel == "Abura Soba")
+        #expect(activity(1, "JPY", place: " ").pinLabel == "Stop")
+    }
+}
+
+@Suite("Photo uploads")
+@MainActor
+struct PhotoUploadTests {
+    /// The buckets reject files over 5 MB, so a full-size camera photo has to
+    /// shrink in pixels, not just in points on a 3x screen.
+    @Test("A large photo is cut to 2000px and under the limit")
+    func shrinks() throws {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let big = UIGraphicsImageRenderer(size: CGSize(width: 6000, height: 4000), format: format)
+            .jpegData(withCompressionQuality: 1) { context in
+                UIColor.systemTeal.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 6000, height: 4000))
+            }
+        let out = try #require(StorageService.compressForUpload(big, maxDimension: 2000, maxSize: 4_000_000))
+        let image = try #require(UIImage(data: out)?.cgImage)
+        #expect(image.width == 2000)
+        #expect(out.count <= 4_000_000)
+    }
+}
+
+@Suite("My Pins and first-trip steps")
+struct PinsAndTourTests {
+    private func pin(_ name: String, city: String?, lat: Double? = nil, lon: Double? = nil) -> SavedPlace {
+        SavedPlace(id: UUID(), name: name, city: city, latitude: lat, longitude: lon, category: .food)
+    }
+
+    /// Planning a Tokyo day should not lead with a restaurant in Lisbon.
+    @Test("Nearby pins come first, pins without a location last")
+    func nearest() {
+        let pins = [pin("Lisbon", city: "Lisbon", lat: 38.7, lon: -9.1), pin("Unknown", city: nil),
+                    pin("Boru", city: "Tokyo", lat: 35.6, lon: 139.7)]
+        let sorted = SavedPlace.nearestFirst(pins, to: .init(latitude: 35.68, longitude: 139.76))
+        #expect(sorted.map(\.name) == ["Boru", "Lisbon", "Unknown"])
+    }
+
+    @Test("Pins group by city with unplaced ones at the end")
+    func grouped() {
+        let groups = SavedPlace.groupedByCity([pin("a", city: nil), pin("b", city: "Tokyo"), pin("c", city: "Paris")])
+        #expect(groups.map(\.city) == ["Paris", "Tokyo", "Other"])
+    }
+
+    @Test("A step is done only when the account really has it")
+    func steps() {
+        let new = GettingStarted(tripCount: 0, hasActivity: false, largestCrew: 0, hasExpense: false)
+        #expect(new.done.isEmpty)
+        #expect(!new.isAvailable(.invite))
+        let solo = GettingStarted(tripCount: 1, hasActivity: true, largestCrew: 1, hasExpense: false)
+        #expect(solo.done == [.trip, .plan])
+        #expect(GettingStarted(tripCount: 1, hasActivity: true, largestCrew: 2, hasExpense: true).isComplete)
+    }
+
+    /// An invited friend can't start a poll by default, so a step they have no
+    /// way to finish must not hold the list open.
+    @Test("Voting is only a step when there is a poll to vote in")
+    func guestSteps() {
+        func guest(poll: Bool, voted: Bool, packed: Bool = true, passport: Bool = true) -> GettingStarted {
+            GettingStarted(joinedTrip: "Lisbon", hasOpenPoll: poll, hasVoted: voted, hasPacked: packed, hasPassport: passport)
+        }
+        let fresh = guest(poll: false, voted: false, packed: false, passport: false)
+        #expect(fresh.steps == [.join, .pack, .passport])
+        #expect(fresh.done == [.join])
+
+        #expect(guest(poll: false, voted: false).isComplete)
+        #expect(!guest(poll: true, voted: false).isComplete)
+        // The poll they voted in has closed: the tick they earned stays.
+        #expect(guest(poll: false, voted: true).done.contains(.vote))
+        #expect(guest(poll: false, voted: true).isComplete)
+    }
+}
+
+@Suite("Sign-up profile")
+@MainActor
+struct ProfileSetupTests {
+    /// Name, username and an interest are required; each must block on its own.
+    @Test("Each missing required field blocks its step")
+    func required() {
+        let full = ProfileSetup(name: "Ada", handle: "ada_l", interestCount: 1)
+        #expect(ProfileSetup.Step.allCases.allSatisfy { full.missing($0).isEmpty })
+
+        var p = full; p.name = "  "
+        #expect(p.missing(.identity) == ["display name"])
+        p = full; p.handle = "a!"
+        #expect(p.missing(.identity).count == 1)
+        p = full; p.interestCount = 0
+        #expect(!p.missing(.interests).isEmpty)
     }
 }

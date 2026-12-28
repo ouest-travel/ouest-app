@@ -126,6 +126,12 @@ struct Activity: Codable, Identifiable, Sendable {
     }
 
     /// Formatted cost: "$25.00"
+    /// What a map pin is labelled: the place, or the title when there is none.
+    var pinLabel: String {
+        let place = locationName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return place.isEmpty ? title : place
+    }
+
     var formattedCost: String? {
         guard let cost = costEstimate, cost > 0 else { return nil }
         let formatter = NumberFormatter()

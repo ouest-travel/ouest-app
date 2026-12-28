@@ -1,6 +1,11 @@
 import Foundation
 import Observation
 
+extension Notification.Name {
+    /// Posted after joining a trip, so Home can list it.
+    static let tripJoined = Notification.Name("OuestTripJoined")
+}
+
 /// Manages state for the join-trip-via-invite flow.
 @MainActor @Observable
 final class JoinTripViewModel {
@@ -40,6 +45,7 @@ final class JoinTripViewModel {
         failureDetail = nil
         do {
             joinedTripId = try await TripService.joinViaInvite(code: code)
+            NotificationCenter.default.post(name: .tripJoined, object: nil)
         } catch {
 
             failure = OuestError(error)

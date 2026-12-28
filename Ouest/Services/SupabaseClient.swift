@@ -47,11 +47,41 @@ enum SupabaseManager {
         return decoder
     }()
 
+    /// Columns typed `date` in Postgres. They hold a calendar day, not an instant.
+    private static let dateOnlyColumns: Set<String> = ["start_date", "end_date", "date", "entry_date"]
+
+    /// Writes `date` columns as the *local* calendar day, mirroring the decoder.
+    /// Sending an instant let Postgres keep the UTC day, which is a day off
+    /// east of Greenwich, and in the evening west of it.
+    static let postgrestEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            if let key = encoder.codingPath.last?.stringValue, dateOnlyColumns.contains(key) {
+                try container.encode(localDay(date))
+            } else {
+                let formatter = ISO8601DateFormatter()
+                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                try container.encode(formatter.string(from: date))
+            }
+        }
+        return encoder
+    }()
+
+    /// "yyyy-MM-dd" for the day `date` falls on where the user is.
+    static func localDay(_ date: Date, timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        return formatter.string(from: date)
+    }
+
     static let client = SupabaseClient(
         supabaseURL: URL(string: Secrets.supabaseURL)!,
         supabaseKey: Secrets.supabaseAnonKey,
         options: .init(
-            db: .init(decoder: postgrestDecoder),
+            db: .init(encoder: postgrestEncoder, decoder: postgrestDecoder),
             auth: .init(emitLocalSessionAsInitialSession: true)
         )
     )

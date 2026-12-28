@@ -1,4 +1,5 @@
 import Testing
+import SwiftUI
 import Foundation
 @testable import Ouest
 
@@ -243,5 +244,57 @@ struct TripModelTests {
         components.month = month
         components.day = day
         return Calendar.current.date(from: components)!
+    }
+}
+
+@Suite("Date-only columns")
+struct DateOnlyEncodingTests {
+    /// A trip date is the day the user picked. Encoding it as a UTC instant
+    /// moved it back a day in Japan and forward a day in a Toronto evening.
+    @Test("Writes the local calendar day, at midnight and late evening")
+    func writesLocalDay() throws {
+        let calendar = Calendar.current
+        for hour in [0, 23] {
+            let date = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: hour)))
+            let data = try SupabaseManager.postgrestEncoder.encode(UpdateTripPayload(startDate: date, endDate: date))
+            let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(json["start_date"] as? String == "2026-12-09")
+            #expect(json["end_date"] as? String == "2026-12-09")
+        }
+    }
+
+    @Test("Uses the given time zone's day, not UTC's")
+    func respectsTimeZone() throws {
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        // 20:00 UTC on the 8th is already the 9th in Tokyo.
+        let instant = try #require(ISO8601DateFormatter().date(from: "2026-12-08T20:00:00Z"))
+        #expect(SupabaseManager.localDay(instant, timeZone: tokyo) == "2026-12-09")
+    }
+}
+
+@Suite("Cover layout and social sharing")
+struct CoverAndSharingTests {
+    /// A wide cover once stretched the whole trip page off screen.
+    @Test("A wide image cannot widen its box")
+    @MainActor
+    func boundedFillKeepsProposedWidth() {
+        let host = UIHostingController(
+            rootView: Color.red.frame(width: 1200).boundedFill(height: 260)
+        )
+        let size = host.sizeThatFits(in: CGSize(width: 390, height: 800))
+        #expect(size.width == 390)
+        #expect(size.height == 260)
+    }
+
+    /// An invite link in a public post would let any reader join the trip.
+    @Test("The X post never carries an invite link")
+    func postHasNoInviteLink() {
+        let trip = Trip(
+            id: UUID(), createdBy: UUID(), title: "Tokyo", destination: "Japan",
+            status: .planning, isPublic: false, createdAt: nil
+        )
+        let url = SocialShare.postURL(for: trip).absoluteString
+        #expect(url.hasPrefix("https://x.com/intent/post"))
+        #expect(!url.contains("links.ouest.travel"))
     }
 }

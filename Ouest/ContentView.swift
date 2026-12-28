@@ -1,15 +1,17 @@
 import SwiftUI
-import UserNotifications
 
 struct ContentView: View {
     @Environment(AuthViewModel.self) private var authViewModel
     @Environment(\.pendingDeepLink) private var pendingDeepLink
-    @State private var joinInviteCode: String?
-    @State private var showJoinSheet = false
-    @State private var deepLinkTripId: UUID?
-    @State private var showTripDetail = false
-    @State private var deepLinkUserId: UUID?
-    @State private var showUserProfile = false
+    // Each sheet opens from its own value. A separate "is showing" flag could
+    // present the sheet before the value was in place, leaving it blank.
+    @State private var invite: Linked<String>?
+    /// Kept on disk, because an email sign-up can leave the app, or restart
+    /// it, between opening the invite and being able to use it.
+    @AppStorage(JoinTripView.pendingKey) private var savedInvite: String?
+    @State private var joinedTripId: UUID?
+    @State private var linkedTrip: Linked<UUID>?
+    @State private var linkedUser: Linked<UUID>?
 
     var body: some View {
         Group {
@@ -42,46 +44,33 @@ struct ContentView: View {
         .onChange(of: pendingDeepLink.wrappedValue) { _, destination in
             handleDeepLink(destination)
         }
-        .onChange(of: authViewModel.isAuthenticated) { _, isAuth in
-            if isAuth {
-                // Handle any pending deep link
-                if let destination = pendingDeepLink.wrappedValue {
-                    handleDeepLink(destination)
-                }
-                // Request push notification permission early
-                Task {
-                    let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-                    if status == .notDetermined {
-                        let granted = try? await UNUserNotificationCenter.current()
-                            .requestAuthorization(options: [.alert, .badge, .sound])
-                        if granted == true {
-                            await MainActor.run {
-                                UIApplication.shared.registerForRemoteNotifications()
-                            }
-                        }
-                    }
-                }
+        .onChange(of: authViewModel.isReadyForLinks) { _, isReady in
+            if isReady {
+                // Handle whatever was waiting for sign-in and setup
+                openSavedInvite()
+                handleDeepLink(pendingDeepLink.wrappedValue)
             }
         }
-        .sheet(isPresented: $showJoinSheet) {
-            if let code = joinInviteCode {
-                JoinTripView(inviteCode: code)
+        .sheet(item: $invite, onDismiss: {
+            savedInvite = nil
+            // Only once the invite is gone: two sheets can't be up together.
+            if let tripId = joinedTripId {
+                joinedTripId = nil
+                linkedTrip = Linked(id: tripId)
+            }
+        }) { invite in
+            JoinTripView(inviteCode: invite.id) { joinedTripId = $0 }
+        }
+        .sheet(item: $linkedTrip) { trip in
+            NavigationStack {
+                TripDetailView(tripId: trip.id)
+                    .environment(authViewModel)
             }
         }
-        .sheet(isPresented: $showTripDetail) {
-            if let tripId = deepLinkTripId {
-                NavigationStack {
-                    TripDetailView(tripId: tripId)
-                        .environment(authViewModel)
-                }
-            }
-        }
-        .sheet(isPresented: $showUserProfile) {
-            if let userId = deepLinkUserId {
-                NavigationStack {
-                    UserProfileView(userId: userId)
-                        .environment(authViewModel)
-                }
+        .sheet(item: $linkedUser) { user in
+            NavigationStack {
+                UserProfileView(userId: user.id)
+                    .environment(authViewModel)
             }
         }
     }
@@ -100,19 +89,22 @@ struct ContentView: View {
             return
         }
 
-        guard authViewModel.isAuthenticated else { return }
+        // Saved rather than left pending, where the email-confirmation link
+        // would replace it.
+        if case .joinTrip(let code) = destination {
+            savedInvite = code
+            pendingDeepLink.wrappedValue = nil
+            openSavedInvite()
+            return
+        }
+
+        guard authViewModel.isReadyForLinks else { return }
 
         switch destination {
-        case .joinTrip(let code):
-            UsageService.track(.shareLinkOpened)
-            joinInviteCode = code
-            showJoinSheet = true
         case .tripDetail(let id):
-            deepLinkTripId = id
-            showTripDetail = true
+            linkedTrip = Linked(id: id)
         case .userProfile(let id):
-            deepLinkUserId = id
-            showUserProfile = true
+            linkedUser = Linked(id: id)
         case .userProfileByHandle(let handle):
             // Resolve handle → user ID before opening the profile sheet.
             // If lookup fails (404 / unknown handle), silently drop the link
@@ -120,12 +112,11 @@ struct ContentView: View {
             Task {
                 if let profile = try? await TripService.fetchProfile(byHandle: handle) {
                     await MainActor.run {
-                        deepLinkUserId = profile.id
-                        showUserProfile = true
+                        linkedUser = Linked(id: profile.id)
                     }
                 }
             }
-        case .authCallback:
+        case .authCallback, .joinTrip:
             // Already handled above; unreachable, but the switch must be
             // exhaustive.
             break
@@ -133,6 +124,17 @@ struct ContentView: View {
 
         pendingDeepLink.wrappedValue = nil
     }
+
+    private func openSavedInvite() {
+        guard authViewModel.isReadyForLinks, let savedInvite else { return }
+        UsageService.track(.shareLinkOpened)
+        invite = Linked(id: savedInvite)
+    }
+}
+
+/// What a link points at, in the form a sheet needs.
+private struct Linked<ID: Hashable>: Identifiable {
+    let id: ID
 }
 
 #Preview {

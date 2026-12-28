@@ -3,6 +3,7 @@ import SwiftUI
 /// Lets a user manually enter an 8-character trip invite code.
 /// Useful when a shared link wasn't tappable in their messaging app.
 struct JoinWithCodeSheet: View {
+    var onJoined: ((UUID) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var code = ""
@@ -130,7 +131,10 @@ struct JoinWithCodeSheet: View {
                 }
             }
             .navigationDestination(isPresented: $navigateToJoin) {
-                JoinTripView(inviteCode: trimmedCode)
+                JoinTripView(inviteCode: trimmedCode) { tripId in
+                    onJoined?(tripId)
+                    dismiss()
+                }
             }
             .onAppear {
                 // Auto-focus the field after a brief delay so the keyboard slides up

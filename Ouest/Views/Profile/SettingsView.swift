@@ -5,6 +5,7 @@ struct SettingsView: View {
     @State private var showDeleteConfirmation = false
     @State private var showDeleteError = false
     @State private var showSignOutConfirmation = false
+    @State private var showAppTour = false
 
     // Notification preferences
     @State private var preferences: NotificationPreference?
@@ -42,6 +43,14 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("Account")
+            }
+
+            Section {
+                Button {
+                    showAppTour = true
+                } label: {
+                    Label("How Ouest works", systemImage: "questionmark.circle")
+                }
             }
 
             // MARK: - Notifications Section
@@ -138,6 +147,9 @@ struct SettingsView: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, OuestTheme.Spacing.lg)
             }
+        }
+        .fullScreenCover(isPresented: $showAppTour) {
+            AppTourView()
         }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)

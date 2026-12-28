@@ -35,6 +35,12 @@
 	<string>$(DEV_SIGNIN_EMAIL)</string>
 	<key>DEV_SIGNIN_PASSWORD</key>
 	<string>$(DEV_SIGNIN_PASSWORD)</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>instagram-stories</string>
+	</array>
+	<key>META_APP_ID</key>
+	<string>$(META_APP_ID)</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Ouest uses your photo library to set profile pictures, trip covers, and travel photos.</string>
 	<key>RAPIDAPI_KEY</key>

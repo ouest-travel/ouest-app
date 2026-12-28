@@ -107,6 +107,33 @@ final class ItineraryViewModel {
         days.filter { $0.activitiesWithCoordinatesCount > 0 }
     }
 
+    /// Totals are shown in the trip's budget currency, else the phone's.
+    var displayCurrency: String {
+        trip.currency ?? Locale.current.currency?.identifier ?? "USD"
+    }
+
+    /// Value of one unit of each activity currency in `displayCurrency`.
+    var exchangeRates: [String: Double] = [:]
+
+    func costTotal(_ activities: [Activity]) -> CostTotal {
+        CostTotal(activities, in: displayCurrency, rates: exchangeRates)
+    }
+
+    var tripCostTotal: CostTotal {
+        costTotal(days.flatMap { $0.activities ?? [] })
+    }
+
+    /// Best effort: a currency with no rate is listed separately in totals.
+    func loadExchangeRates() async {
+        let target = displayCurrency
+        let codes = Set(days.flatMap { $0.activities ?? [] }.compactMap {
+            $0.costEstimate == nil ? nil : ($0.currency ?? "USD")
+        })
+        for code in codes where code != target && exchangeRates[code] == nil {
+            exchangeRates[code] = try? await CurrencyService.fetchRate(from: code, to: target)
+        }
+    }
+
     var totalEstimatedCost: Double {
         days.reduce(0) { $0 + $1.totalCost }
     }
@@ -140,6 +167,7 @@ final class ItineraryViewModel {
         }
 
         isLoading = false
+        await loadExchangeRates()
     }
 
     /// Manually generate days from trip dates (called from empty state button)
@@ -176,9 +204,7 @@ final class ItineraryViewModel {
         // If trip has dates, calculate the date for this new day
         var dayDate: Date?
         if let start = trip.startDate {
-            var cal = Calendar.current
-            cal.timeZone = TimeZone(identifier: "UTC")!
-            dayDate = cal.date(byAdding: .day, value: nextNumber - 1, to: start)
+            dayDate = Calendar.current.date(byAdding: .day, value: nextNumber - 1, to: start)
         }
 
         do {
@@ -236,6 +262,25 @@ final class ItineraryViewModel {
         }
     }
 
+    /// Days inside the trip's dates, as targets for moving plans back in.
+    var daysWithinTrip: [ItineraryDay] {
+        days.filter { !$0.isOutside(trip) }.sorted { $0.dayNumber < $1.dayNumber }
+    }
+
+    func moveActivities(from source: ItineraryDay, to target: ItineraryDay) async {
+        let nextOrder = (target.sortedActivities.last?.sortOrder ?? -1) + 1
+        do {
+            try await ItineraryService.moveActivities(source.sortedActivities, to: target.id, startingAt: nextOrder)
+            HapticFeedback.success()
+        } catch {
+            failure = OuestError(error)
+            failureDetail = error.localizedDescription
+            HapticFeedback.error()
+        }
+        // Reload either way: a partial move should show where things landed.
+        await loadItinerary()
+    }
+
     // MARK: - Activity Form Lifecycle
 
     func resetActivityForm() {
@@ -250,7 +295,7 @@ final class ItineraryViewModel {
         hasEndTime = false
         activityCategory = .activity
         activityCostText = ""
-        activityCurrency = "USD"
+        activityCurrency = displayCurrency
         hasCost = false
         editingActivity = nil
         searchQuery = ""
@@ -379,6 +424,24 @@ final class ItineraryViewModel {
         HapticFeedback.selection()
     }
 
+    // MARK: - My Pins
+
+    func addPin(_ place: SavedPlace, toDay day: ItineraryDay) async -> Bool {
+        do {
+            let current = days.first { $0.id == day.id } ?? day
+            let created = try await SavedPlaceService.add(place, to: current)
+            if let index = days.firstIndex(where: { $0.id == day.id }) {
+                days[index].activities = (days[index].activities ?? []) + [created]
+            }
+            HapticFeedback.success()
+            return true
+        } catch {
+            failure = OuestError(error)
+            failureDetail = error.localizedDescription
+            return false
+        }
+    }
+
     // MARK: - Quick-Add from Search
 
     /// Instantly create an activity from a map search result — no full form needed.
@@ -424,8 +487,7 @@ final class ItineraryViewModel {
         days.move(fromOffsets: source, toOffset: destination)
 
         // Reassign dayNumber (1-indexed) and recalculate dates
-        var calendar = Calendar.current
-        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let calendar = Calendar.current
 
         for i in days.indices {
             days[i].dayNumber = i + 1

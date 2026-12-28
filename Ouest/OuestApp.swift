@@ -1,10 +1,15 @@
 import SwiftUI
+import TipKit
 
 @main
 struct OuestApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @State private var authViewModel = AuthViewModel()
     @State private var pendingDeepLink: DeepLinkRouter.Destination?
+
+    init() {
+        try? Tips.configure()
+    }
 
     var body: some Scene {
         WindowGroup {

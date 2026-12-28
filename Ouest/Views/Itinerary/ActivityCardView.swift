@@ -4,6 +4,8 @@ struct ActivityCardView: View {
     let activity: Activity
     var onEdit: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
+    /// Saving to My Pins is open to viewers too; it changes nothing on the trip.
+    var onPin: (() -> Void)? = nil
 
     /// Expand inline to show the activity description. For viewers (no onEdit
     /// callback) this is the only way to read the full notes — tap toggles it.
@@ -107,6 +109,13 @@ struct ActivityCardView: View {
             handleTap()
         }
         .contextMenu {
+            if let onPin {
+                Button {
+                    onPin()
+                } label: {
+                    Label("Save to My Pins", systemImage: "mappin.circle")
+                }
+            }
             if let onEdit {
                 Button {
                     onEdit()

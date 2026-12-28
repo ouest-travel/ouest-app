@@ -807,7 +807,9 @@ extension PollOption {
         return days
             .sorted { $0.dayNumber < $1.dayNumber }
             .compactMap { day in distance(to: day).map { (day: day, distance: $0) } }
-            .min { $0.distance < $1.distance }?
+            // Whole metres: the same two points can measure a hair apart from
+            // one call to the next, which would break a tie at random.
+            .min { $0.distance.rounded() < $1.distance.rounded() }?
             .day
     }
 }

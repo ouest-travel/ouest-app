@@ -4,6 +4,7 @@ struct MainTabView: View {
     @Environment(AuthViewModel.self) private var authViewModel
     @State private var selectedTab = 0
     @State private var showCreateTrip = false
+    @AppStorage(AppTourView.pendingKey) private var showAppTour = false
     @State private var notificationsVM = NotificationsViewModel()
     /// Observes the shared AI run state so the floating bubble can persist
     /// across tabs and across navigation pushes — wherever the user is in the
@@ -42,6 +43,9 @@ struct MainTabView: View {
             // Counted here rather than in ExploreView, whose own appear also
             // fires on every pop back from a trip.
             if tab == 1 { UsageService.track(.exploreOpened) }
+        }
+        .fullScreenCover(isPresented: $showAppTour) {
+            AppTourView()
         }
         .sheet(isPresented: $showCreateTrip) {
             CreateTripView()

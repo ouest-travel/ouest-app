@@ -174,7 +174,7 @@ Springs only, from `OuestTheme.Anim`:
 |---|---|---|
 | `OuestButton` | `title, style: .primary/.secondary/.destructive, isLoading, action` | Full-width, 50pt, `Radius.md`, haptic and press effect built in. One primary per screen. |
 | `OuestCard` | `OuestCard { … }` | `surface`, padding 16, `Radius.lg`, `.ouestElevation(.md)` |
-| `OuestTextField` | `placeholder, keyboardType, isSecure, hasError` | 50pt, `fill` background, error state |
+| `OuestTextField` | `placeholder, keyboardType, isSecure, hasError, prefix` | 50pt, `fill` background, error state |
 | `OuestEmptyState` | `symbol, title, message, footnote?, primary?, secondary?` | Built on `ContentUnavailableView`. See copy rules in the file header. |
 | `OuestErrorState` | `error: OuestError, context, detail?, onRecover` | `.offline / .notFound / .noPermission / .serverError / .unknown`, each with symbol, copy and recovery |
 | `.ouestToast($toast, onRetry:)` | `OuestToast.success(_) / .failure(_, retry:)` | Sits above `tabBarInset`. Auto-dismisses unless it has a retry. |
@@ -210,3 +210,7 @@ skeleton), empty (`OuestEmptyState`), error (`OuestErrorState`) and content.
   project with XcodeGen (`sources: Ouest`) would pick up both and cause
   duplicate colour names. Edit only `Resources/Assets.xcassets`. The stray
   catalog is a candidate for deletion.
+
+## Cover images
+
+Photos in a fixed-height box use `.boundedFill(height:)` (`OuestCard.swift`), never a bare `.frame(maxWidth: .infinity)`, so a wide image cannot stretch the screen.

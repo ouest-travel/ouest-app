@@ -16,6 +16,8 @@ final class TripDetailViewModel {
 
     var failureDetail: String?
     var successMessage: String?
+    /// Set after a save that left planned days outside the new dates.
+    var keptDaysNotice: String?
 
     // MARK: - Form fields (used for create + edit)
     var title = ""
@@ -271,6 +273,9 @@ final class TripDetailViewModel {
         do {
             let userId = try await SupabaseManager.client.auth.session.user.id
             let previousDestination = trip?.destination
+            let datesChanged = !Self.isSameDay(trip?.startDate, startDate)
+                || !Self.isSameDay(trip?.endDate, endDate)
+            keptDaysNotice = nil
             let hadStockCover = trip?.hasStockCover ?? false
 
             // Fields the user toggled off must be sent as explicit nulls —
@@ -325,14 +330,18 @@ final class TripDetailViewModel {
             // Covers all cases in one call: dates added for the first time
             // (generates the full range), start shifted (re-aligns existing
             // day dates), end extended (appends missing days). Non-destructive
-            // when the range shrinks — extra days stay so we don't delete
-            // user activities behind their back.
+            // when the range shrinks: extra days with plans stay, and only
+            // blank ones are removed, only when the dates actually changed.
             if hasDates {
-                try? await ItineraryService.syncDayDatesToTrip(
+                let kept = try? await ItineraryService.syncDayDatesToTrip(
                     tripId: tripId,
                     startDate: startDate,
-                    endDate: endDate
+                    endDate: endDate,
+                    removingBlankExtras: datesChanged
                 )
+                if datesChanged, let kept, kept > 0 {
+                    keptDaysNotice = Self.keptDaysMessage(kept)
+                }
             }
 
             isSaving = false
@@ -344,6 +353,16 @@ final class TripDetailViewModel {
             isSaving = false
             return false
         }
+    }
+
+    static func keptDaysMessage(_ count: Int) -> String {
+        count == 1
+            ? "1 day with plans now falls after your trip ends. We've kept it in the itinerary."
+            : "\(count) days with plans now fall after your trip ends. We've kept them in the itinerary."
+    }
+
+    private static func isSameDay(_ a: Date?, _ b: Date) -> Bool {
+        a.map { Calendar.current.isDate($0, inSameDayAs: b) } ?? false
     }
 
     /// Populate form fields from an existing trip (for editing)

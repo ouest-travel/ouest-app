@@ -15,6 +15,12 @@ final class AuthViewModel {
     /// ContentView routes to NewPasswordView while this is true.
     var isPasswordRecovery = false
 
+    /// Signed in and past setup, so an invite or shared link can open. Any
+    /// earlier and it would cover the screens that give someone their name.
+    var isReadyForLinks: Bool {
+        isAuthenticated && !isLoading && !needsOnboarding && !isPasswordRecovery
+    }
+
     func restoreSession() async {
         isLoading = true
         defer { isLoading = false }
@@ -170,6 +176,19 @@ final class AuthViewModel {
         }
     }
 
+    /// Send the confirmation email again. Returns false (and sets
+    /// `errorMessage`) if it couldn't be sent.
+    func resendConfirmation(email: String) async -> Bool {
+        errorMessage = nil
+        do {
+            try await AuthService.resendConfirmation(email: email)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     // MARK: - Apple Sign In
 
     private let appleSignInCoordinator = AppleSignInCoordinator()
@@ -317,6 +336,9 @@ final class AuthViewModel {
         currentUser = nil
         needsEmailConfirmation = false
         isPasswordRecovery = false
+        // Belongs to the account that just left. Kept, it would send the next
+        // sign-in through onboarding even if their profile is finished.
+        needsOnboarding = false
     }
 
     /// Drop this device's push token for the outgoing user, so the next
@@ -350,6 +372,11 @@ final class AuthViewModel {
         guard currentUser?.handle?.isEmpty == false else {
             errorMessage = "Pick a name and handle before continuing."
             return
+        }
+        // Someone with an invite waiting goes straight to that trip. The tour
+        // would cover it, and stays available in Settings.
+        if UserDefaults.standard.string(forKey: JoinTripView.pendingKey) == nil {
+            UserDefaults.standard.set(true, forKey: AppTourView.pendingKey)
         }
         needsOnboarding = false
     }

@@ -10,6 +10,7 @@ struct QuickAddActivityView: View {
 
     @State private var searchTask: Task<Void, Never>?
     @State private var localQuery = ""
+    @State private var pins: [SavedPlace] = []
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
@@ -62,6 +63,8 @@ struct QuickAddActivityView: View {
                             .foregroundStyle(OuestTheme.Colors.textSecondary)
                     }
                     Spacer()
+                } else if viewModel.searchResults.isEmpty && !pins.isEmpty {
+                    pinnedList
                 } else if viewModel.searchResults.isEmpty {
                     Spacer()
                     VStack(spacing: OuestTheme.Spacing.sm) {
@@ -89,6 +92,14 @@ struct QuickAddActivityView: View {
             .onAppear {
                 isSearchFocused = true
             }
+            .task {
+                let here = day.sortedActivities.first(where: \.hasCoordinates)
+                    ?? viewModel.allActivitiesWithCoordinates.first?.activity
+                let origin = here.map {
+                    CLLocationCoordinate2D(latitude: $0.latitude!, longitude: $0.longitude!)
+                }
+                pins = SavedPlace.nearestFirst((try? await SavedPlaceService.fetch()) ?? [], to: origin)
+            }
             .onChange(of: localQuery) { _, newValue in
                 viewModel.searchQuery = newValue
                 searchTask?.cancel()
@@ -99,6 +110,29 @@ struct QuickAddActivityView: View {
                 }
             }
         }
+    }
+
+    // MARK: - My Pins
+
+    private var pinnedList: some View {
+        List {
+            Section("From My Pins") {
+                ForEach(pins) { place in
+                    Button {
+                        Task {
+                            if await viewModel.addPin(place, toDay: day) { dismiss() }
+                        }
+                    } label: {
+                        PinRow(place: place) {
+                            Image(systemName: "plus.circle.fill")
+                                .foregroundStyle(OuestTheme.Colors.brand)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .listStyle(.plain)
     }
 
     // MARK: - Results List

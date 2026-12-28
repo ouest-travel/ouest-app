@@ -18,6 +18,8 @@ struct OnboardingView: View {
     @State private var avatarPreview: Image?
     @State private var avatarData: Data?
 
+    @State private var bio = ""
+
     // MARK: - Interests State
 
     @State private var selectedInterests: Set<TravelInterest> = []
@@ -25,67 +27,59 @@ struct OnboardingView: View {
     // MARK: - UI State
 
     @State private var isSaving = false
+    @State private var isCheckingHandle = false
     @State private var appeared = false
     /// Surface for handle-collision + server errors so saveAndFinish can
     /// refuse to advance without silently losing the user's data.
     @State private var onboardingError: String?
+    /// Shown under the username field rather than at the foot of the screen.
+    @State private var handleError: String?
 
-    private let totalSteps = 4
+    private let totalSteps = 5
+    private static let bioMaxLength = 300
+    private static let handleTaken = "That username is taken. Try another."
 
-    /// Handles must be 3–20 chars, lowercase letters / digits / underscores.
-    /// Matches the server-side rule enforced in EditProfileView and the
-    /// Supabase handle trigger.
-    private static let handleRegex = #"^[a-z0-9_]{3,20}$"#
-
-    /// Core identity fields that MUST be set before a user can leave onboarding.
-    /// Full name must be non-blank after trimming. Handle must match the
-    /// regex above. These are the fields the rest of the app assumes are
-    /// non-nil (profile card, @mentions, follower graph, feed authorship).
-    private var isProfileStepValid: Bool {
-        let name = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let h = handle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !name.isEmpty, !h.isEmpty else { return false }
-        return h.range(of: Self.handleRegex, options: .regularExpression) != nil
+    private var setup: ProfileSetup {
+        ProfileSetup(
+            name: fullName,
+            handle: handle,
+            interestCount: selectedInterests.count
+        )
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            // Skip is only ever allowed on the Interests step. The Profile
-            // step (name + handle) is identity, not personalization — the
-            // rest of the app assumes those fields exist, so we gate hard
-            // instead of letting users bypass. Interests are optional.
-            if currentStep == 2 {
-                HStack {
-                    Spacer()
-                    Button("Skip") {
-                        HapticFeedback.selection()
-                        // Still runs saveAndFinish so name + handle from
-                        // step 1 are persisted — we only skip the interest
-                        // selection, not the save.
-                        Task { await saveAndFinish() }
+            HStack {
+                if currentStep == 2 || currentStep == 3 {
+                    Button("Back") {
+                        withAnimation(OuestTheme.Anim.smooth) { currentStep -= 1 }
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(OuestTheme.Colors.textSecondary)
                 }
-                .padding(.horizontal, OuestTheme.Spacing.xxl)
-                .padding(.top, OuestTheme.Spacing.md)
+                Spacer()
+                // Nothing here can be skipped, so there has to be a way out.
+                if currentStep < 4 {
+                    Button("Sign out") {
+                        Task { await authViewModel.signOut() }
+                    }
+                }
             }
+            .font(.subheadline)
+            .foregroundStyle(OuestTheme.Colors.textSecondary)
+            .frame(minHeight: 44)
+            .padding(.horizontal, OuestTheme.Spacing.xxl)
 
-            TabView(selection: $currentStep) {
-                welcomeStep.tag(0)
-                profileStep.tag(1)
-                interestsStep.tag(2)
-                completionStep.tag(3)
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .animation(OuestTheme.Anim.smooth, value: currentStep)
-            // Defense in depth: if a swipe gesture advances past the
-            // profile step without valid name + handle, snap back.
-            .onChange(of: currentStep) { oldValue, newValue in
-                if newValue > 1 && !isProfileStepValid {
-                    currentStep = 1
+            // One step at a time, not a swipeable pager: a swipe would get
+            // past a step that isn't filled in.
+            Group {
+                switch currentStep {
+                case 0: welcomeStep
+                case 1: profileStep
+                case 2: aboutStep
+                case 3: interestsStep
+                default: completionStep
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if let onboardingError {
                 Text(onboardingError)
@@ -99,24 +93,57 @@ struct OnboardingView: View {
             pageIndicator
                 .padding(.bottom, OuestTheme.Spacing.xxl)
         }
+        .onChange(of: selectedPhoto) { _, newItem in
+            Task { await loadPhoto(newItem) }
+        }
         .onAppear {
-            // Returning user with an incomplete profile — don't show them
-            // the "Welcome" step (step 0), that copy is for brand-new
-            // accounts. Jump straight to the Profile step and pre-fill
-            // anything they already have so they're only typing the
-            // missing fields.
+            // Returning user with an incomplete profile: skip the welcome and
+            // pre-fill what they already have.
             if let profile = authViewModel.currentUser {
                 if fullName.isEmpty { fullName = profile.fullName ?? "" }
                 if handle.isEmpty { handle = profile.handle ?? "" }
                 if nationality.isEmpty { nationality = profile.nationality ?? "" }
-                if currentStep == 0 && (profile.handle ?? "").isEmpty {
-                    currentStep = 1
+                if bio.isEmpty { bio = profile.bio ?? "" }
+                if selectedInterests.isEmpty {
+                    selectedInterests = Set((profile.travelInterests ?? []).compactMap(TravelInterest.init(rawValue:)))
                 }
             }
             withAnimation(OuestTheme.Anim.smooth) {
                 appeared = true
             }
         }
+    }
+
+    /// Says what is still needed, so a disabled button is never a mystery.
+    @ViewBuilder
+    private func stillNeeded(_ step: ProfileSetup.Step) -> some View {
+        let missing = setup.missing(step)
+        if !missing.isEmpty {
+            Text("Still needed: \(missing.joined(separator: ", "))")
+                .font(OuestTheme.Typography.caption)
+                .foregroundStyle(OuestTheme.Colors.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    /// Continue, pinned to the foot of the step so it stays put when the
+    /// "Still needed" line above it comes and goes.
+    private func stepFooter(
+        requires step: ProfileSetup.Step? = nil,
+        isLoading: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isComplete = step.map { setup.missing($0).isEmpty } ?? true
+        return VStack(spacing: OuestTheme.Spacing.md) {
+            if let step { stillNeeded(step) }
+            OuestButton(title: "Continue", isLoading: isLoading, action: action)
+                .disabled(!isComplete)
+                .opacity(isComplete ? 1 : 0.45)
+        }
+        .padding(.horizontal, OuestTheme.Spacing.xxl)
+        .padding(.vertical, OuestTheme.Spacing.lg)
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemBackground))
     }
 
     // MARK: - Step 0: Welcome
@@ -133,7 +160,7 @@ struct OnboardingView: View {
                 .bouncyAppear(isVisible: appeared, delay: 0)
 
             VStack(spacing: OuestTheme.Spacing.sm) {
-                Text("Welcome to Ouest!")
+                Text("Welcome to Ouest")
                     .font(OuestTheme.Typography.heroTitle)
                     .multilineTextAlignment(.center)
 
@@ -164,7 +191,7 @@ struct OnboardingView: View {
                     Text("Your Profile")
                         .font(OuestTheme.Typography.screenTitle)
 
-                    Text("Tell us about yourself")
+                    Text("A profile picture is optional")
                         .font(.subheadline)
                         .foregroundStyle(OuestTheme.Colors.textSecondary)
                 }
@@ -211,48 +238,93 @@ struct OnboardingView: View {
 
                 VStack(spacing: OuestTheme.Spacing.md) {
                     // Full name field
-                    OuestTextField(text: $fullName, placeholder: "Full name")
+                    OuestTextField(text: $fullName, placeholder: "Display name")
                         .textInputAutocapitalization(.words)
 
                     // Handle field
-                    HStack(spacing: OuestTheme.Spacing.xs) {
-                        Text("@")
-                            .font(.body)
-                            .foregroundStyle(OuestTheme.Colors.textSecondary)
-                            .frame(width: 24)
+                    OuestTextField(text: $handle, placeholder: "username", hasError: handleError != nil, prefix: "@")
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onChange(of: handle) { handleError = nil }
 
-                        TextField("handle", text: $handle)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .font(.body)
+                    if let handleError {
+                        Text(handleError)
+                            .font(OuestTheme.Typography.caption)
+                            .foregroundStyle(OuestTheme.Colors.errorInk)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.horizontal, OuestTheme.Spacing.md)
-                    .frame(height: 50)
-                    .background(OuestTheme.Colors.surfaceSecondary)
-                    .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.sm))
-
-                    // Nationality field
-                    NationalityPickerField(selectedCode: $nationality)
                 }
-
-                Spacer(minLength: OuestTheme.Spacing.xxxl)
-
-                OuestButton(title: "Continue") {
-                    HapticFeedback.light()
-                    onboardingError = nil
-                    withAnimation { currentStep = 2 }
-                }
-                .disabled(!isProfileStepValid)
             }
             .padding(.horizontal, OuestTheme.Spacing.xxl)
             .padding(.bottom, OuestTheme.Spacing.xxl)
         }
-        .onChange(of: selectedPhoto) { _, newItem in
-            Task { await loadPhoto(newItem) }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            stepFooter(requires: .identity, isLoading: isCheckingHandle) {
+                Task { await leaveProfileStep() }
+            }
         }
     }
 
-    // MARK: - Step 2: Travel Interests
+    // MARK: - Step 2: Passport and bio
+
+    private var aboutStep: some View {
+        ScrollView {
+            VStack(spacing: OuestTheme.Spacing.xxl) {
+                VStack(spacing: OuestTheme.Spacing.sm) {
+                    Text("About you")
+                        .font(OuestTheme.Typography.screenTitle)
+                    Text("Both are optional. You can add them later.")
+                        .font(.subheadline)
+                        .foregroundStyle(OuestTheme.Colors.textSecondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.top, OuestTheme.Spacing.xl)
+
+                VStack(alignment: .leading, spacing: OuestTheme.Spacing.sm) {
+                    fieldLabel("Passport country")
+                    NationalityPickerField(selectedCode: $nationality)
+                    Text("Used to check visa and entry rules for your trips.")
+                        .font(OuestTheme.Typography.caption)
+                        .foregroundStyle(OuestTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(alignment: .leading, spacing: OuestTheme.Spacing.sm) {
+                    fieldLabel("Bio")
+                        .accessibilityHidden(true)
+                    TextField("A line or two about how you travel", text: $bio, axis: .vertical)
+                        .lineLimit(3...6)
+                        .padding(OuestTheme.Spacing.md)
+                        .background(OuestTheme.Colors.surfaceSecondary)
+                        .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.sm))
+                        .accessibilityLabel("Bio")
+                        .onChange(of: bio) { _, value in
+                            if value.count > Self.bioMaxLength {
+                                bio = String(value.prefix(Self.bioMaxLength))
+                            }
+                        }
+                }
+            }
+            .padding(.horizontal, OuestTheme.Spacing.xxl)
+            .padding(.bottom, OuestTheme.Spacing.xxl)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            stepFooter {
+                withAnimation { currentStep = 3 }
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func fieldLabel(_ text: String) -> some View {
+        Text(text)
+            .font(OuestTheme.Typography.body)
+            .fontWeight(.semibold)
+            .foregroundStyle(OuestTheme.Colors.textPrimary)
+    }
+
+    // MARK: - Step 3: Travel Interests
 
     private var interestsStep: some View {
         ScrollView {
@@ -261,9 +333,10 @@ struct OnboardingView: View {
                     Text("Travel Interests")
                         .font(OuestTheme.Typography.screenTitle)
 
-                    Text("Pick what excites you")
+                    Text("These shape your AI itineraries and place ideas. Pick at least one.")
                         .font(.subheadline)
                         .foregroundStyle(OuestTheme.Colors.textSecondary)
+                        .multilineTextAlignment(.center)
                 }
                 .padding(.top, OuestTheme.Spacing.xxxl)
 
@@ -288,35 +361,36 @@ struct OnboardingView: View {
                             VStack(spacing: OuestTheme.Spacing.xs) {
                                 Image(systemName: interest.icon)
                                     .font(.title3)
+                                    .foregroundStyle(isSelected ? OuestTheme.Colors.textInverse : interest.color)
                                 Text(interest.label)
                                     .font(OuestTheme.Typography.caption)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, OuestTheme.Spacing.md)
-                            .foregroundStyle(isSelected ? .white : interest.color)
+                            .foregroundStyle(isSelected ? OuestTheme.Colors.textInverse : OuestTheme.Colors.textPrimary)
                             .background(
                                 isSelected
-                                    ? AnyShapeStyle(interest.color)
+                                    ? AnyShapeStyle(OuestTheme.Colors.brandFill)
                                     : AnyShapeStyle(interest.color.opacity(0.1))
                             )
                             .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.md))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
-                }
-
-                Spacer(minLength: OuestTheme.Spacing.xxxl)
-
-                OuestButton(title: "Continue", isLoading: isSaving) {
-                    Task { await saveAndFinish() }
                 }
             }
             .padding(.horizontal, OuestTheme.Spacing.xxl)
             .padding(.bottom, OuestTheme.Spacing.xxl)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            stepFooter(requires: .interests, isLoading: isSaving) {
+                Task { await saveAndFinish() }
+            }
+        }
     }
 
-    // MARK: - Step 3: Completion
+    // MARK: - Step 4: Completion
 
     private var completionStep: some View {
         VStack(spacing: OuestTheme.Spacing.xxxl) {
@@ -327,7 +401,7 @@ struct OnboardingView: View {
                 .foregroundStyle(OuestTheme.Colors.success)
 
             VStack(spacing: OuestTheme.Spacing.sm) {
-                Text("You're All Set!")
+                Text("You're all set")
                     .font(OuestTheme.Typography.heroTitle)
 
                 Text("Time to plan your first adventure")
@@ -375,23 +449,44 @@ struct OnboardingView: View {
                 }
             }
         } catch {
-            // Silently fail — user can update avatar later from profile
+            onboardingError = "Couldn't read that photo. Try another."
+        }
+    }
+
+    // MARK: - Username Check
+
+    /// Catch a taken username here, not two screens later when it's saved.
+    private func leaveProfileStep() async {
+        isCheckingHandle = true
+        defer { isCheckingHandle = false }
+        onboardingError = nil
+
+        let checked = handle
+        // If the check itself fails (offline, say) carry on: the save still
+        // refuses a duplicate.
+        let isAvailable = (try? await TripService.isHandleAvailable(setup.cleanHandle)) ?? true
+        // Edited while we were checking, so the answer is about an old name.
+        guard handle == checked else { return }
+
+        if isAvailable {
+            withAnimation { currentStep = 2 }
+        } else {
+            handleError = Self.handleTaken
+            HapticFeedback.error()
         }
     }
 
     // MARK: - Save & Finish
 
     private func saveAndFinish() async {
-        // Final guard — name + handle must be present before we persist
-        // anything or let the user leave onboarding. If someone gestured
-        // past step 1, snap them back instead of writing a half-formed
-        // profile to the DB.
-        guard isProfileStepValid else {
-            onboardingError = "Please add your name and a valid handle before continuing."
-            withAnimation { currentStep = 1 }
+        guard let unfinished = ProfileSetup.Step.allCases.first(where: { !setup.missing($0).isEmpty }) else {
+            await save()
             return
         }
+        withAnimation { currentStep = unfinished.rawValue }
+    }
 
+    private func save() async {
         isSaving = true
         onboardingError = nil
         defer { isSaving = false }
@@ -410,17 +505,16 @@ struct OnboardingView: View {
             }
 
             let trimmedName = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let trimmedHandle = setup.cleanHandle
             let trimmedNationality = nationality.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
 
             let payload = UpdateProfilePayload(
                 fullName: trimmedName,
                 handle: trimmedHandle,
+                bio: bio.isEmpty ? nil : bio.trimmingCharacters(in: .whitespacesAndNewlines),
                 nationality: trimmedNationality.isEmpty ? nil : trimmedNationality,
                 avatarUrl: avatarUrl,
-                travelInterests: selectedInterests.isEmpty
-                    ? nil
-                    : selectedInterests.map(\.rawValue)
+                travelInterests: selectedInterests.map(\.rawValue)
             )
 
             // Update profile directly — don't go through authViewModel.updateProfile()
@@ -435,7 +529,7 @@ struct OnboardingView: View {
                 .value
             authViewModel.currentUser = updated
             HapticFeedback.success()
-            withAnimation { currentStep = 3 }
+            withAnimation { currentStep = 4 }
         } catch {
             // Postgres 23505 unique_violation surfaces as 'duplicate key' /
             // 'unique constraint' in localizedDescription — the only unique
@@ -444,12 +538,49 @@ struct OnboardingView: View {
             let desc = error.localizedDescription.lowercased()
             let isHandleTaken = desc.contains("duplicate key")
                 || desc.contains("unique constraint")
-            onboardingError = isHandleTaken
-                ? "That handle is already taken — try another."
-                : error.localizedDescription
+            if isHandleTaken {
+                handleError = Self.handleTaken
+            } else {
+                onboardingError = error.localizedDescription
+            }
             HapticFeedback.error()
             withAnimation { currentStep = 1 }
         }
+    }
+}
+
+/// What sign-up insists on. Photo, passport country and bio are optional.
+struct ProfileSetup {
+    enum Step: Int, CaseIterable {
+        // Raw values are the screen numbers; screen 2 has only optional fields.
+        case identity = 1, interests = 3
+    }
+
+    var name = ""
+    var handle = ""
+    var interestCount = 0
+
+    /// Matches the rule in EditProfileView and the Supabase handle trigger.
+    private static let handleRegex = #"^[a-z0-9_]{3,20}$"#
+
+    /// The handle as it is stored.
+    var cleanHandle: String {
+        handle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    func missing(_ step: Step) -> [String] {
+        func blank(_ text: String) -> Bool {
+            text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let checks: [(Bool, String)] = switch step {
+        case .identity: [
+            (!blank(name), "display name"),
+            (cleanHandle.range(of: Self.handleRegex, options: .regularExpression) != nil,
+             "username of 3 to 20 letters, numbers or _"),
+        ]
+        case .interests: [(interestCount > 0, "at least one interest")]
+        }
+        return checks.filter { !$0.0 }.map(\.1)
     }
 }
 

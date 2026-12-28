@@ -8,6 +8,8 @@ struct ShareTripSheet: View {
     @State private var copied = false
     @State private var codeCopied = false
     @State private var contentAppeared = false
+    @State private var sticker: UIImage?
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         NavigationStack {
@@ -20,6 +22,10 @@ struct ShareTripSheet: View {
                     // Role Picker
                     roleSection
                         .fadeSlideIn(isVisible: contentAppeared, delay: 0.1)
+
+                    // Public social posts — never carry the invite link
+                    socialSection
+                        .fadeSlideIn(isVisible: contentAppeared, delay: 0.12)
 
                     // Share Actions
                     shareActions
@@ -41,6 +47,7 @@ struct ShareTripSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .task { sticker = await TripSticker.render(trip) }
             .task {
                 await viewModel.prepareForSharing(trip: trip)
                 await viewModel.fetchInvites()
@@ -207,6 +214,60 @@ struct ShareTripSheet: View {
         }
     }
 
+    // MARK: - Social
+
+    private var socialSection: some View {
+        VStack(alignment: .leading, spacing: OuestTheme.Spacing.sm) {
+            Text("Show off your trip")
+                .font(OuestTheme.Typography.sectionTitle)
+
+            HStack(spacing: OuestTheme.Spacing.md) {
+                if let sticker {
+                    if SocialShare.canShareStory {
+                        Button {
+                            HapticFeedback.light()
+                            SocialShare.shareStory(sticker)
+                        } label: {
+                            socialLabel("Instagram Story", icon: "camera")
+                        }
+                    } else {
+                        // No Instagram (or no Meta app ID yet): hand the
+                        // sticker to the system share sheet instead.
+                        ShareLink(
+                            item: Image(uiImage: sticker),
+                            preview: SharePreview(trip.title, image: Image(uiImage: sticker))
+                        ) {
+                            socialLabel("Trip card", icon: "photo")
+                        }
+                    }
+                }
+
+                Button {
+                    HapticFeedback.light()
+                    openURL(SocialShare.postURL(for: trip))
+                } label: {
+                    socialLabel("Post on X", icon: "text.bubble")
+                }
+            }
+            .buttonStyle(.plain)
+
+            Text("These share your trip’s name, place and dates. They don’t include the invite link.")
+                .font(OuestTheme.Typography.micro)
+                .foregroundStyle(OuestTheme.Colors.textSecondary)
+        }
+    }
+
+    private func socialLabel(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(OuestTheme.Typography.caption)
+            .fontWeight(.semibold)
+            .foregroundStyle(OuestTheme.Colors.textPrimary)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.vertical, OuestTheme.Spacing.xs)
+            .background(OuestTheme.Colors.surfaceSecondary)
+            .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.md))
+    }
+
     // MARK: - Share Actions
 
     private var shareActions: some View {
@@ -287,6 +348,120 @@ struct ShareTripSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.sm))
             }
         }
+    }
+}
+
+// MARK: - Social sharing
+
+enum SocialShare {
+    static let appStoreURL = URL(string: "https://apps.apple.com/app/id6759875932")!
+
+    /// A prefilled X post. Deliberately built from the trip's public-safe
+    /// details only: an invite link would let any reader join the trip.
+    static func postURL(for trip: Trip) -> URL {
+        var text = "Planning \(trip.title) in \(trip.destination)"
+        if let dates = trip.dateRangeText { text += ", \(dates)" }
+        text += " with Ouest ✈️"
+
+        var components = URLComponents(string: "https://x.com/intent/post")!
+        components.queryItems = [
+            URLQueryItem(name: "text", value: text),
+            URLQueryItem(name: "url", value: appStoreURL.absoluteString)
+        ]
+        return components.url!
+    }
+
+    /// Meta requires an app ID for Stories sharing. Set `META_APP_ID` in the
+    /// xcconfig files; it is a public identifier, not a secret.
+    private static var metaAppID: String? {
+        let id = Bundle.main.object(forInfoDictionaryKey: "META_APP_ID") as? String
+        return (id?.isEmpty ?? true) ? nil : id
+    }
+
+    private static var storyURL: URL? {
+        metaAppID.flatMap { URL(string: "instagram-stories://share?source_application=\($0)") }
+    }
+
+    @MainActor static var canShareStory: Bool {
+        storyURL.map(UIApplication.shared.canOpenURL) ?? false
+    }
+
+    /// Opens Instagram's story composer with the card as a movable sticker.
+    @MainActor static func shareStory(_ sticker: UIImage) {
+        guard let url = storyURL, let png = sticker.pngData() else { return }
+        UIPasteboard.general.setItems(
+            [[
+                "com.instagram.sharedSticker.stickerImage": png,
+                "com.instagram.sharedSticker.backgroundTopColor": "#1D4ED8",
+                "com.instagram.sharedSticker.backgroundBottomColor": "#0F172A"
+            ]],
+            options: [.expirationDate: Date().addingTimeInterval(300)]
+        )
+        UIApplication.shared.open(url)
+    }
+}
+
+/// The trip card rendered to an image, with transparent corners so it sits on
+/// a story like a sticker.
+struct TripSticker: View {
+    let trip: Trip
+    let cover: UIImage?
+
+    static func render(_ trip: Trip) async -> UIImage? {
+        var cover: UIImage?
+        if let string = trip.coverImageUrl, let url = URL(string: string),
+           let (data, _) = try? await URLSession.shared.data(from: url) {
+            cover = UIImage(data: data)
+        }
+        let renderer = ImageRenderer(content: TripSticker(trip: trip, cover: cover))
+        renderer.scale = 3
+        return renderer.uiImage
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
+                if let cover {
+                    Image(uiImage: cover).resizable().scaledToFill()
+                } else {
+                    LinearGradient(
+                        colors: OuestTheme.Colors.tripGradients[0],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
+            }
+            .boundedFill(height: 220)
+
+            VStack(alignment: .leading, spacing: OuestTheme.Spacing.xs) {
+                Text(trip.title)
+                    .font(OuestTheme.Typography.screenTitle)
+                    .lineLimit(2)
+                Label(trip.destination, systemImage: "mappin.circle.fill")
+                if let dates = trip.dateRangeText {
+                    Label(dates, systemImage: "calendar")
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Ouest")
+                        .font(OuestTheme.Typography.sectionTitle)
+                        .foregroundStyle(OuestTheme.Colors.brand)
+                    Spacer()
+                    // Unsplash terms: keep the photographer credit with the photo.
+                    if trip.hasStockCover, cover != nil, let name = trip.coverAttribution {
+                        Text("Photo: \(name) / Unsplash")
+                            .font(OuestTheme.Typography.micro)
+                            .foregroundStyle(.gray)
+                    }
+                }
+                .padding(.top, OuestTheme.Spacing.sm)
+            }
+            .font(OuestTheme.Typography.caption)
+            .foregroundStyle(.black)
+            .padding(OuestTheme.Spacing.lg)
+        }
+        .frame(width: 320)
+        .background(.white)
+        .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.lg))
     }
 }
 

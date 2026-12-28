@@ -1,5 +1,6 @@
 import MapKit
 import SwiftUI
+import TipKit
 
 struct ItineraryView: View {
     let trip: Trip
@@ -14,6 +15,8 @@ struct ItineraryView: View {
     @State private var dayToDelete: ItineraryDay?
     @State private var activityToDelete: Activity?
     @State private var activityToDeleteDayId: UUID?
+
+    @State private var pinDraft: SavedPlaceDraft?
 
     enum ViewMode: String, CaseIterable {
         case list = "List"
@@ -144,6 +147,9 @@ struct ItineraryView: View {
             // Content stays in place; pull-to-refresh shouldn't replay the entrance.
             await viewModel.loadItinerary()
         }
+        .sheet(item: $pinDraft) { draft in
+            SavePinSheet(draft: draft)
+        }
         .sheet(isPresented: $viewModel.showAddActivity) {
             if let day = viewModel.selectedDay {
                 AddActivityView(viewModel: viewModel, day: day)
@@ -184,6 +190,9 @@ struct ItineraryView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 4)
             }
+
+            TipView(PinPlaceTip())
+                .padding(.horizontal, OuestTheme.Spacing.lg)
 
             ScrollViewReader { proxy in
                 List {
@@ -303,7 +312,8 @@ struct ItineraryView: View {
                             HapticFeedback.medium()
                             activityToDelete = activity
                             activityToDeleteDayId = day.id
-                        } : nil
+                        } : nil,
+                        onPin: { pinDraft = SavedPlaceDraft(activity: activity, fallbackCity: trip.destination) }
                     )
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         if canEdit {
@@ -375,7 +385,7 @@ struct ItineraryView: View {
         return Map {
             ForEach(activities) { activity in
                 if let lat = activity.latitude, let lng = activity.longitude {
-                    Annotation(activity.title, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)) {
+                    Annotation(activity.pinLabel, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)) {
                         Image(systemName: activity.category.icon)
                             .font(.caption2)
                             .foregroundStyle(.white)
@@ -393,6 +403,10 @@ struct ItineraryView: View {
 
     // MARK: - Cost Summary Bar
 
+    private var activityCurrencies: Set<String> {
+        Set(viewModel.days.flatMap { $0.activities ?? [] }.map { $0.currency ?? "USD" })
+    }
+
     private var costSummaryBar: some View {
         HStack {
             Image(systemName: "dollarsign.circle.fill")
@@ -402,13 +416,11 @@ struct ItineraryView: View {
                 .foregroundStyle(OuestTheme.Colors.textSecondary)
             Spacer()
 
-            let formatter = NumberFormatter()
-            let _ = formatter.numberStyle = .currency
-            let _ = formatter.currencyCode = trip.currency ?? "USD"
-            Text(formatter.string(from: NSNumber(value: viewModel.totalEstimatedCost)) ?? "$0")
+            Text(viewModel.tripCostTotal.text(in: viewModel.displayCurrency))
                 .font(OuestTheme.Typography.cardTitle)
                 .foregroundStyle(OuestTheme.Colors.success)
         }
+        .task(id: activityCurrencies) { await viewModel.loadExchangeRates() }
         .padding(OuestTheme.Spacing.md)
         .background(OuestTheme.Colors.success.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.md))

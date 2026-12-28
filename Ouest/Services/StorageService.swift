@@ -55,7 +55,10 @@ enum StorageService {
         if size.width > maxDimension || size.height > maxDimension {
             let ratio = min(maxDimension / size.width, maxDimension / size.height)
             let newSize = CGSize(width: size.width * ratio, height: size.height * ratio)
-            let renderer = UIGraphicsImageRenderer(size: newSize)
+            // Scale 1: the default is the screen's, which tripled the pixels.
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            let renderer = UIGraphicsImageRenderer(size: newSize, format: format)
             scaled = renderer.image { _ in
                 original.draw(in: CGRect(origin: .zero, size: newSize))
             }
@@ -77,6 +80,15 @@ enum StorageService {
         return scaled.jpegData(compressionQuality: 0.1)
     }
 
+    /// Every photo upload goes through this: the buckets reject anything over
+    /// their size limit, and a camera photo is often larger.
+    private static func photoForUpload(_ data: Data) throws -> Data {
+        guard let compressed = compressForUpload(data, maxDimension: 2000, maxSize: maxGalleryUploadSize) else {
+            throw StorageError.compressionFailed
+        }
+        return compressed
+    }
+
     /// Delete a file from storage
     static func deleteFile(bucket: String, paths: [String]) async throws {
         try await SupabaseManager.client.storage
@@ -92,7 +104,7 @@ enum StorageService {
     /// - Returns: Public URL for the uploaded cover image
     static func uploadTripCover(data: Data, userId: UUID, tripId: UUID) async throws -> String {
         let path = "\(userId.uuidString.lowercased())/\(tripId.uuidString.lowercased()).jpg"
-        return try await uploadImage(data: data, bucket: "trip-covers", path: path)
+        return try await uploadImage(data: photoForUpload(data), bucket: "trip-covers", path: path)
     }
 
     /// Upload a profile avatar image (auto-compresses to fit 2 MB limit).
@@ -145,7 +157,7 @@ enum StorageService {
     /// - Returns: Public URL for the uploaded journal photo
     static func uploadJournalPhoto(data: Data, tripId: UUID, entryId: UUID) async throws -> String {
         let path = "\(tripId.uuidString.lowercased())/\(entryId.uuidString.lowercased()).jpg"
-        return try await uploadImage(data: data, bucket: "trip-journal", path: path)
+        return try await uploadImage(data: photoForUpload(data), bucket: "trip-journal", path: path)
     }
 
     /// Upload an expense receipt photo
@@ -156,7 +168,7 @@ enum StorageService {
     /// - Returns: Public URL for the uploaded receipt image
     static func uploadReceipt(data: Data, tripId: UUID, expenseId: UUID) async throws -> String {
         let path = "\(tripId.uuidString.lowercased())/\(expenseId.uuidString.lowercased()).jpg"
-        return try await uploadImage(data: data, bucket: "expense-receipts", path: path)
+        return try await uploadImage(data: photoForUpload(data), bucket: "expense-receipts", path: path)
     }
 
     /// Upload a gallery photo for a trip.

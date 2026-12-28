@@ -50,6 +50,8 @@ struct ItineraryCalendarView: View {
         return daysByDate[dateKey(date)]
     }
 
+    @State private var pinDraft: SavedPlaceDraft?
+
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -86,6 +88,9 @@ struct ItineraryCalendarView: View {
             withAnimation(OuestTheme.Anim.smooth) {
                 appeared = true
             }
+        }
+        .sheet(item: $pinDraft) { draft in
+            SavePinSheet(draft: draft)
         }
     }
 
@@ -242,15 +247,16 @@ struct ItineraryCalendarView: View {
                         .font(OuestTheme.Typography.sectionTitle)
                         .foregroundStyle(OuestTheme.Colors.textPrimary)
 
+                    if day.isOutside(trip) {
+                        Label("Outside trip dates", systemImage: "exclamationmark.triangle.fill")
+                            .font(OuestTheme.Typography.micro)
+                            .foregroundStyle(OuestTheme.Colors.warningInk)
+                    }
+
                     if day.totalCost > 0 {
-                        let formatter = NumberFormatter()
-                        let _ = formatter.numberStyle = .currency
-                        let _ = formatter.currencyCode = trip.currency ?? "USD"
-                        if let costText = formatter.string(from: NSNumber(value: day.totalCost)) {
-                            Text(costText)
-                                .font(OuestTheme.Typography.micro)
-                                .foregroundStyle(OuestTheme.Colors.success)
-                        }
+                        Text(viewModel.costTotal(day.activities ?? []).text(in: viewModel.displayCurrency))
+                            .font(OuestTheme.Typography.micro)
+                            .foregroundStyle(OuestTheme.Colors.success)
                     }
                 }
 
@@ -312,7 +318,8 @@ struct ItineraryCalendarView: View {
                             Task { await viewModel.deleteActivity(activity, fromDay: day.id) }
                         } : nil
 
-                        ActivityCardView(activity: activity, onEdit: editAction, onDelete: deleteAction)
+                        ActivityCardView(activity: activity, onEdit: editAction, onDelete: deleteAction,
+                                         onPin: { pinDraft = SavedPlaceDraft(activity: activity, fallbackCity: trip.destination) })
                     }
                 }
                 .padding(.horizontal, OuestTheme.Spacing.lg)

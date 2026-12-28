@@ -190,18 +190,7 @@ struct TripDetailView: View {
     // MARK: - Cover Header
 
     private func coverHeader(_ trip: Trip) -> some View {
-        // .scaledToFill() preserves aspect ratio, so a panoramic cover image
-        // at 260pt tall has a natural width far wider than the screen.
-        // Without an explicit maxWidth: .infinity on the OUTER frame, the
-        // ZStack expands to that natural width and pushes every section
-        // below it off the leading edge. .clipped() clips painting but NOT
-        // layout, so the bug stays invisible until the cover image has a
-        // wide aspect.
-        //
-        // We deliberately DON'T add a Color.clear bounding sibling here —
-        // a tested earlier version did and that pushed the title VStack
-        // beyond the clipped frame, half-cutting the destination subtitle.
-        ZStack(alignment: .bottomLeading) {
+        Group {
             if let urlString = trip.coverImageUrl, let url = URL(string: urlString) {
                 AsyncImage(url: url) { phase in
                     switch phase {
@@ -222,14 +211,17 @@ struct TripDetailView: View {
             } else {
                 gradientPlaceholder(trip)
             }
-
+        }
+        .boundedFill(height: 260)
+        .overlay {
             // Gradient overlay
             LinearGradient(
                 colors: [.clear, OuestTheme.Colors.deepNavy.opacity(0.75)],
                 startPoint: .top,
                 endPoint: .bottom
             )
-
+        }
+        .overlay(alignment: .bottomLeading) {
             HStack(alignment: .bottom, spacing: OuestTheme.Spacing.md) {
                 VStack(alignment: .leading, spacing: OuestTheme.Spacing.xs) {
                     Text(trip.title)
@@ -254,15 +246,6 @@ struct TripDetailView: View {
             }
             .padding(OuestTheme.Spacing.xl)
         }
-        // Order matters: .frame(height:) FIRST so the ZStack lays out within
-        // 260pt and the title VStack's .bottomLeading anchor lands at the
-        // bottom of THAT 260pt frame. If the maxWidth frame came first, the
-        // ZStack would lay out at the panoramic image's natural height
-        // (taller than 260), the title would anchor at that taller bottom,
-        // and .clipped() would cut the destination subtitle in half.
-        .frame(height: 260)
-        .frame(maxWidth: .infinity)
-        .clipped()
     }
 
     /// Unsplash API terms: credit the photographer and Unsplash, both linked.

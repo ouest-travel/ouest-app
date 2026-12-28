@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct JoinTripView: View {
+    /// Invite code waiting for someone to finish signing up.
+    static let pendingKey = "pendingInviteCode"
+
     let inviteCode: String
     var onJoined: ((UUID) -> Void)?
     @Environment(\.dismiss) private var dismiss
@@ -127,7 +130,12 @@ struct JoinTripView: View {
             } else {
                 Button {
                     HapticFeedback.medium()
-                    Task { await viewModel.joinTrip(code: inviteCode) }
+                    Task {
+                        await viewModel.joinTrip(code: inviteCode)
+                        if viewModel.joinedTripId != nil {
+                            await NotificationService.requestPermissionIfNeeded()
+                        }
+                    }
                 } label: {
                     HStack(spacing: OuestTheme.Spacing.sm) {
                         if viewModel.isJoining {
@@ -178,13 +186,7 @@ struct JoinTripView: View {
                 gradientPlaceholder(preview.tripDestination)
             }
         }
-        // maxWidth: .infinity guards against panoramic cover images blowing
-        // the layout wider than the screen — .scaledToFill() preserves the
-        // image's intrinsic aspect ratio and would otherwise force the parent
-        // VStack wider than expected. See TripDetailView for the same fix.
-        .frame(maxWidth: .infinity)
-        .frame(height: 180)
-        .clipped()
+        .boundedFill(height: 180)
     }
 
     private func gradientPlaceholder(_ destination: String) -> some View {

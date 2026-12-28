@@ -4,6 +4,11 @@ struct HomeView: View {
     @Environment(AuthViewModel.self) private var authViewModel
     @State private var viewModel = TripsViewModel()
     @State private var showCreateTrip = false
+    @State private var gettingStarted: GettingStarted?
+    @State private var openedTripId: UUID?
+    @State private var openedStep: OpenedStep?
+    @State private var showEditProfile = false
+    @AppStorage("hideGettingStarted") private var hideGettingStarted = false
     @State private var showJoinWithCode = false
     @State private var cardsAppeared = false
 
@@ -35,6 +40,21 @@ struct HomeView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $openedTripId) { tripId in
+                TripDetailView(tripId: tripId)
+                    .environment(authViewModel)
+            }
+            .navigationDestination(item: $openedStep) { step in
+                if let trip = viewModel.trips.first(where: { $0.id == step.tripId }) {
+                    if step.isPolls {
+                        PollsView(trip: trip)
+                    } else {
+                        PackingListView(trip: trip)
+                    }
+                }
+            }
+            // Also re-runs on each return to Home, which picks up new plans and costs.
+            .task(id: gettingStartedKey) { await loadGettingStarted() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -63,6 +83,9 @@ struct HomeView: View {
                 // full entrance animation.
                 await viewModel.fetchTrips()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .tripJoined)) { _ in
+                Task { await viewModel.fetchTrips() }
+            }
             .ouestToast($toast)
             .task {
                 if let userId = authViewModel.currentUser?.id {
@@ -81,7 +104,7 @@ struct HomeView: View {
                     }
             }
             .sheet(isPresented: $showJoinWithCode) {
-                JoinWithCodeSheet()
+                JoinWithCodeSheet { openedTripId = $0 }
                     .environment(authViewModel)
                     .onDisappear {
                         // Refresh trips in case user joined a new one
@@ -93,6 +116,10 @@ struct HomeView: View {
             }
             .sheet(item: $tripToShare) { trip in
                 ShareTripSheet(trip: trip)
+            }
+            .sheet(isPresented: $showEditProfile) {
+                EditProfileView()
+                    .environment(authViewModel)
             }
             .alert("Delete Trip", isPresented: deleteAlertBinding) {
                 Button("Cancel", role: .cancel) {
@@ -113,6 +140,56 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Getting Started
+
+    /// A trip's polls or packing list, opened straight from the first-trip steps.
+    private struct OpenedStep: Hashable {
+        let tripId: UUID
+        let isPolls: Bool
+    }
+
+    @ViewBuilder
+    private var gettingStartedCard: some View {
+        if !hideGettingStarted, let progress = gettingStarted, !progress.isComplete {
+            GettingStartedCard(progress: progress) { step in
+                let trip = viewModel.trips.first { $0.id == progress.tripId }
+                switch step {
+                case .trip: showCreateTrip = true
+                case .plan, .cost, .join: openedTripId = trip?.id
+                case .invite: tripToShare = trip
+                case .vote: openedStep = trip.map { OpenedStep(tripId: $0.id, isPolls: true) }
+                case .pack: openedStep = trip.map { OpenedStep(tripId: $0.id, isPolls: false) }
+                case .passport: showEditProfile = true
+                }
+            } onDismiss: {
+                hideGettingStarted = true
+            }
+            .padding(.horizontal, OuestTheme.Spacing.lg)
+        }
+    }
+
+    private var hasPassport: Bool {
+        authViewModel.currentUser?.nationality?.isEmpty == false
+    }
+
+    /// Changes once the first fetch lands, and whenever trips, crews or the passport do.
+    private var gettingStartedKey: String {
+        let trips = viewModel.trips.map(\.id.uuidString).joined()
+        let crew = viewModel.tripMembers.values.map(\.count).reduce(0, +)
+        return "\(cardsAppeared)\(trips)\(crew)\(hasPassport)"
+    }
+
+    private func loadGettingStarted() async {
+        // Before the first fetch an empty list would read as "no trips yet".
+        guard !hideGettingStarted, cardsAppeared else { return }
+        let progress = await GettingStarted.load(
+            trips: viewModel.activeTrips + viewModel.planningTrips + viewModel.completedTrips,
+            members: viewModel.tripMembers,
+            hasPassport: hasPassport
+        )
+        if !Task.isCancelled { gettingStarted = progress }
     }
 
     // MARK: - Delete Alert Binding
@@ -246,6 +323,9 @@ struct HomeView: View {
             LazyVStack(spacing: OuestTheme.Spacing.lg) {
                 // Greeting + title header
                 greetingHeader
+
+                gettingStartedCard
+                    .padding(.horizontal, -OuestTheme.Spacing.lg)
 
                 // Offer to share a trip that has just ended
                 if let trip = sharePromptTrip {
@@ -450,6 +530,9 @@ struct HomeView: View {
     // MARK: - Empty State
 
     private var emptyStateView: some View {
+        // No first-trip checklist here: this already asks for the first trip,
+        // and the card would push the invite-code button off screen.
+        ScrollView {
         VStack(spacing: OuestTheme.Spacing.xxl) {
             greetingHeader
                 .padding(.horizontal, OuestTheme.Spacing.lg)
@@ -467,6 +550,8 @@ struct HomeView: View {
                     showJoinWithCode = true
                 }
             )
+        }
+        .padding(.bottom, OuestTheme.Layout.tabBarInset)
         }
     }
 

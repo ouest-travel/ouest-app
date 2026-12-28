@@ -221,6 +221,22 @@ enum TripService {
         return results.first
     }
 
+    /// Whether nobody else has this handle. An exact match, because the `_`
+    /// allowed in handles is a wildcard to `ilike`.
+    static func isHandleAvailable(_ handle: String) async throws -> Bool {
+        struct Row: Decodable { let id: UUID }
+        let userId = try await SupabaseManager.client.auth.session.user.id
+        let taken: [Row] = try await SupabaseManager.client
+            .from("profiles")
+            .select("id")
+            .eq("handle", value: handle)
+            .neq("id", value: userId)
+            .limit(1)
+            .execute()
+            .value
+        return taken.isEmpty
+    }
+
     /// Fetch a single profile by user ID
     static func fetchProfile(userId: UUID) async throws -> Profile {
         try await SupabaseManager.client

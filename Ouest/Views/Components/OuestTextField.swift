@@ -6,12 +6,20 @@ struct OuestTextField: View {
     var keyboardType: UIKeyboardType = .default
     var isSecure: Bool = false
     var hasError: Bool = false
+    /// Fixed text before the input, such as the "@" of a username.
+    var prefix: String?
 
     @FocusState private var isFocused: Bool
     @State private var isRevealed: Bool = false
 
     var body: some View {
         HStack(spacing: OuestTheme.Spacing.sm) {
+            if let prefix {
+                Text(prefix)
+                    .foregroundStyle(OuestTheme.Colors.textSecondary)
+                    .accessibilityHidden(true)
+            }
+
             Group {
                 if isSecure && !isRevealed {
                     SecureField(placeholder, text: $text)

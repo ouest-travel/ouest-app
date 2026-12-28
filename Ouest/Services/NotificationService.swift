@@ -1,8 +1,23 @@
-import Foundation
+import UIKit
+import UserNotifications
 
 // MARK: - Notification Service
 
 enum NotificationService {
+
+    // MARK: - Permission
+
+    /// Ask for push permission once the user has a trip to hear about, by
+    /// creating one or joining one. Does nothing if they've already answered.
+    @MainActor
+    static func requestPermissionIfNeeded() async {
+        let center = UNUserNotificationCenter.current()
+        guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
+        let granted = try? await center.requestAuthorization(options: [.alert, .badge, .sound])
+        if granted == true {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+    }
 
     // MARK: - Device Token Management
 

@@ -89,12 +89,9 @@ enum AIItineraryService {
 
     // MARK: - Helpers
 
-    /// Encode a Date as ISO "YYYY-MM-DD" in UTC (matches the Edge Function's expected format).
+    /// The user's calendar day as "YYYY-MM-DD" (the Edge Function's format).
     private static func isoDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        return formatter.string(from: date)
+        SupabaseManager.localDay(date)
     }
 }
 

@@ -102,15 +102,17 @@ struct ItineraryMapView: View {
                         longitude: activity.longitude!
                     )
 
-                    Annotation(activity.title, coordinate: coord) {
+                    Annotation(activity.pinLabel, coordinate: coord) {
                         numberedMarker(
                             number: index + 1,
                             color: day.routeColor,
                             category: activity.category,
-                            title: activity.title,
+                            title: activity.pinLabel,
                             opacity: opacityForDay(day)
                         )
                     }
+                    // The marker draws its own label; MapKit's would double it.
+                    .annotationTitles(.hidden)
                 }
             }
         }

@@ -15,9 +15,7 @@ struct JournalEntryDetailView: View {
                             image
                                 .resizable()
                                 .scaledToFill()
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 280)
-                                .clipped()
+                                .boundedFill(height: 280)
                         case .failure:
                             imagePlaceholder
                         default:

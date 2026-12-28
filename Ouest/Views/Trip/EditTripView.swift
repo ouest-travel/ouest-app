@@ -38,7 +38,7 @@ struct EditTripView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Save") {
                         Task {
-                            if await viewModel.updateTrip() {
+                            if await viewModel.updateTrip(), viewModel.keptDaysNotice == nil {
                                 dismiss()
                             }
                         }
@@ -46,6 +46,17 @@ struct EditTripView: View {
                     .fontWeight(.semibold)
                     .disabled(viewModel.isSaving || !isFormValid)
                 }
+            }
+            .alert(
+                "Dates updated",
+                isPresented: Binding(
+                    get: { viewModel.keptDaysNotice != nil },
+                    set: { if !$0 { viewModel.keptDaysNotice = nil } }
+                )
+            ) {
+                Button("OK") { dismiss() }
+            } message: {
+                Text(viewModel.keptDaysNotice ?? "")
             }
             .sheet(isPresented: $showCountryPicker) {
                 CountryPickerView(selectedCodes: $viewModel.countryCodes)

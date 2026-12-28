@@ -7,6 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		1E5960E6AE227C4231BDD237 /* GettingStartedCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5088F4AEB0450D64423911C5 /* GettingStartedCard.swift */; };
+		B84634C731C0209940735A60 /* AppTourView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D43375B362EEDB0C25DA0B06 /* AppTourView.swift */; };
+		01C3CE2023425D65BE950FC3 /* MyPinsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1391BD6C20CFBD08A472284 /* MyPinsView.swift */; };
+		E861E90B097D7DF2D765B7D7 /* SavePinSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 563604715889DC9F19071E67 /* SavePinSheet.swift */; };
+		12574425AB14C56A878FCB43 /* SavedPlaceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5B48DE1491E7D16CE68DC08 /* SavedPlaceService.swift */; };
+		81F8413EE67FBF1801135E14 /* SavedPlace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FFF270EB18ED3DD028C542D /* SavedPlace.swift */; };
 		022182BBD5521DEC1A9F2B08 /* EditTripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B5F5E5D2C2D5276C6BDB832 /* EditTripView.swift */; };
 		023145C05E9951B67B69F697 /* SavedTripsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A576B8F3ED19B03ECE64FF /* SavedTripsView.swift */; };
 		03AC42378BAB69174877EC37 /* QRCodeGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39536D2843EB9AAF3DEB5380 /* QRCodeGenerator.swift */; };
@@ -210,6 +216,12 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		5088F4AEB0450D64423911C5 /* GettingStartedCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GettingStartedCard.swift; sourceTree = "<group>"; };
+		D43375B362EEDB0C25DA0B06 /* AppTourView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTourView.swift; sourceTree = "<group>"; };
+		E1391BD6C20CFBD08A472284 /* MyPinsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyPinsView.swift; sourceTree = "<group>"; };
+		563604715889DC9F19071E67 /* SavePinSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavePinSheet.swift; sourceTree = "<group>"; };
+		A5B48DE1491E7D16CE68DC08 /* SavedPlaceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedPlaceService.swift; sourceTree = "<group>"; };
+		4FFF270EB18ED3DD028C542D /* SavedPlace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedPlace.swift; sourceTree = "<group>"; };
 		0460985269C5B30C27ED8BC5 /* QuickAddActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickAddActivityView.swift; sourceTree = "<group>"; };
 		04B617FC41DBBF2FE073E799 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		0559336AA14619E7F2DE5EC4 /* AIGenerateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIGenerateView.swift; sourceTree = "<group>"; };
@@ -413,6 +425,24 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		8FBA96EC83F7FDC201790A90 /* Tour */ = {
+			isa = PBXGroup;
+			children = (
+				5088F4AEB0450D64423911C5 /* GettingStartedCard.swift */,
+				D43375B362EEDB0C25DA0B06 /* AppTourView.swift */,
+			);
+			path = Tour;
+			sourceTree = "<group>";
+		};
+		95AFDED95CE34773199C2472 /* Pins */ = {
+			isa = PBXGroup;
+			children = (
+				E1391BD6C20CFBD08A472284 /* MyPinsView.swift */,
+				563604715889DC9F19071E67 /* SavePinSheet.swift */,
+			);
+			path = Pins;
+			sourceTree = "<group>";
+		};
 		03251993154A39CCB7C2528E /* ViewModels */ = {
 			isa = PBXGroup;
 			children = (
@@ -530,6 +560,7 @@
 		576F5D96A078CDB2A951AE3A /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				A5B48DE1491E7D16CE68DC08 /* SavedPlaceService.swift */,
 				74C06250A5B0A5E65E073CC9 /* PackingService.swift */,
 				F22AD11A1B8686AEE718BA8D /* AppleSignInCoordinator.swift */,
 				C2503CCBB38708B06F75CEAC /* AuthService.swift */,
@@ -650,6 +681,7 @@
 		971554975031125A8E8923CB /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				4FFF270EB18ED3DD028C542D /* SavedPlace.swift */,
 				C6FA807B1C835A76E45C4DCB /* PackingItem.swift */,
 				0EBB2799E6366193CDB16466 /* Activity.swift */,
 				926FD815CB40E73093835D7D /* AppNotification.swift */,
@@ -772,6 +804,8 @@
 		CDC412D123B14CA2F38C8E43 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				8FBA96EC83F7FDC201790A90 /* Tour */,
+				95AFDED95CE34773199C2472 /* Pins */,
 				53ECC828AECC70F0F6DA6DE6 /* Packing */,
 				A53D5FECBCDAEE15C9F268A3 /* App */,
 				09F896346D9C2E8F6F67F312 /* Auth */,
@@ -1035,6 +1069,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1E5960E6AE227C4231BDD237 /* GettingStartedCard.swift in Sources */,
+				B84634C731C0209940735A60 /* AppTourView.swift in Sources */,
+				01C3CE2023425D65BE950FC3 /* MyPinsView.swift in Sources */,
+				E861E90B097D7DF2D765B7D7 /* SavePinSheet.swift in Sources */,
+				12574425AB14C56A878FCB43 /* SavedPlaceService.swift in Sources */,
+				81F8413EE67FBF1801135E14 /* SavedPlace.swift in Sources */,
 				4B03AEEA598E215306BAA7C6 /* PackingSuitcaseScene.swift in Sources */,
 				17C854549A6A7CB1B6CA5762 /* PackingSuitcaseView.swift in Sources */,
 				38B631EF7821359D853D6999 /* AddPackingItemView.swift in Sources */,

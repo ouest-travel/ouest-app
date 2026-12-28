@@ -53,6 +53,7 @@ struct CreateTripView: View {
                                 HapticFeedback.success()
                                 onCreated?(trip)
                                 dismiss()
+                                await NotificationService.requestPermissionIfNeeded()
                             } else {
                                 hasError.toggle()
                                 HapticFeedback.error()

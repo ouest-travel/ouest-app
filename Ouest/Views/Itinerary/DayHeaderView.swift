@@ -26,8 +26,14 @@ struct DayHeaderView: View {
                     .font(OuestTheme.Typography.cardTitle)
                     .foregroundStyle(OuestTheme.Colors.textPrimary)
 
+                if day.isOutside(viewModel.trip) {
+                    Label("Outside trip dates", systemImage: "exclamationmark.triangle.fill")
+                        .font(OuestTheme.Typography.micro)
+                        .foregroundStyle(OuestTheme.Colors.warningInk)
+                }
+
                 if day.totalCost > 0 {
-                    Text(formattedCost)
+                    Text(viewModel.costTotal(day.activities ?? []).text(in: viewModel.displayCurrency))
                         .font(OuestTheme.Typography.micro)
                         .foregroundStyle(OuestTheme.Colors.success)
                 }
@@ -95,6 +101,20 @@ struct DayHeaderView: View {
                     }
                     Divider()
                 }
+                if day.isOutside(viewModel.trip),
+                   !day.sortedActivities.isEmpty,
+                   !viewModel.daysWithinTrip.isEmpty {
+                    Menu {
+                        ForEach(viewModel.daysWithinTrip) { target in
+                            Button(target.displayTitle) {
+                                Task { await viewModel.moveActivities(from: day, to: target) }
+                            }
+                        }
+                    } label: {
+                        Label("Move Activities To", systemImage: "arrow.turn.up.right")
+                    }
+                    Divider()
+                }
                 Button(role: .destructive) {
                     onRequestDeleteDay()
                 } label: {
@@ -113,14 +133,4 @@ struct DayHeaderView: View {
         }
     }
 
-    // MARK: - Helpers
-
-    private var formattedCost: String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        // Day totals are shown in the trip's currency, matching the
-        // Estimated Total bar and the calendar view.
-        formatter.currencyCode = viewModel.trip.currency ?? "USD"
-        return formatter.string(from: NSNumber(value: day.totalCost)) ?? ""
-    }
 }

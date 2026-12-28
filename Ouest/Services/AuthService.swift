@@ -61,6 +61,19 @@ enum AuthService {
         }
     }
 
+    /// Send the sign-up confirmation email again
+    static func resendConfirmation(email: String) async throws {
+        do {
+            try await SupabaseManager.client.auth.resend(
+                email: email,
+                type: .signup,
+                emailRedirectTo: Self.signUpRedirectURL
+            )
+        } catch {
+            throw mapError(error)
+        }
+    }
+
     /// Universal Link the Supabase email-confirmation lands on. Handled by
     /// DeepLinkRouter (`/auth/callback`) → ContentView, which forwards the URL
     /// to `client.auth.session(from:)` to finalize the session in-app.

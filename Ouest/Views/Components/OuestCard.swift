@@ -38,3 +38,19 @@ struct OuestCard<Content: View>: View {
     .padding()
     .preferredColorScheme(.dark)
 }
+
+// MARK: - Bounded fill
+
+extension View {
+    /// Fills a full-width box of a fixed height and crops the overflow.
+    /// `.frame(maxWidth: .infinity)` alone is not enough: it lets a wide
+    /// `.scaledToFill()` photo grow the frame and stretch the whole screen.
+    /// Laying the content over `Color.clear` keeps it out of layout.
+    func boundedFill(height: CGFloat) -> some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .overlay { self }
+            .clipped()
+    }
+}

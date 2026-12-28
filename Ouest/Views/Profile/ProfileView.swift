@@ -6,6 +6,8 @@ private struct SavedTripsDestination: Hashable {}
 /// Navigation destination for the holder's passport
 private struct PassportDestination: Hashable {}
 
+private struct MyPinsDestination: Hashable {}
+
 struct ProfileView: View {
     @Environment(AuthViewModel.self) private var authViewModel
     @State private var showEditProfile = false
@@ -56,6 +58,9 @@ struct ProfileView: View {
             .navigationDestination(for: SavedTripsDestination.self) { _ in
                 SavedTripsView()
                     .environment(authViewModel)
+            }
+            .navigationDestination(for: MyPinsDestination.self) { _ in
+                MyPinsView()
             }
             .navigationDestination(for: PassportDestination.self) { _ in
                 PassportView()
@@ -137,6 +142,9 @@ struct ProfileView: View {
                 // Passport
                 passportRow
                     .fadeSlideIn(isVisible: contentAppeared, delay: 0.22)
+
+                pinsRow
+                    .fadeSlideIn(isVisible: contentAppeared, delay: 0.23)
 
                 // Saved trips
                 savedTripsSection
@@ -348,6 +356,35 @@ struct ProfileView: View {
                             .font(OuestTheme.Typography.cardTitle)
                             .foregroundStyle(OuestTheme.Colors.textPrimary)
                         Text("A stamp for every trip you finish")
+                            .font(OuestTheme.Typography.caption)
+                            .foregroundStyle(OuestTheme.Colors.textSecondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(OuestTheme.Colors.textSecondary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, OuestTheme.Spacing.lg)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - My Pins
+
+    private var pinsRow: some View {
+        NavigationLink(value: MyPinsDestination()) {
+            OuestCard {
+                HStack(spacing: OuestTheme.Spacing.md) {
+                    Image(systemName: "mappin.circle.fill")
+                        .font(OuestTheme.Icon.control)
+                        .foregroundStyle(OuestTheme.Colors.brandInk)
+                    VStack(alignment: .leading, spacing: OuestTheme.Spacing.xxs) {
+                        Text("My Pins")
+                            .font(OuestTheme.Typography.cardTitle)
+                            .foregroundStyle(OuestTheme.Colors.textPrimary)
+                        Text("Places to go back to or try next time")
                             .font(OuestTheme.Typography.caption)
                             .foregroundStyle(OuestTheme.Colors.textSecondary)
                     }
