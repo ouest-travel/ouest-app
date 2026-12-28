@@ -59,8 +59,9 @@ struct NotificationsView: View {
                         JournalView(trip: trip, canEdit: canEdit)
                     }
                 case .pollsForTrip(let tripId, _):
-                    TripSectionLoader(tripId: tripId) { trip, canEdit in
-                        PollsView(trip: trip, canEdit: canEdit)
+                    TripSectionLoader(tripId: tripId) { trip, _ in
+                        // Every member can vote; PollsView checks who can create.
+                        PollsView(trip: trip)
                     }
                 }
             }

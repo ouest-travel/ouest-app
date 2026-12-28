@@ -98,7 +98,11 @@ struct ContentView: View {
             return
         }
 
-        guard authViewModel.isReadyForLinks else { return }
+        guard authViewModel.isReadyForLinks else {
+            authViewModel.hasLinkWaiting = true
+            return
+        }
+        authViewModel.hasLinkWaiting = false
 
         switch destination {
         case .tripDetail(let id):

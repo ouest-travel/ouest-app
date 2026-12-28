@@ -184,12 +184,12 @@ struct HomeView: View {
     private func loadGettingStarted() async {
         // Before the first fetch an empty list would read as "no trips yet".
         guard !hideGettingStarted, cardsAppeared else { return }
-        let progress = await GettingStarted.load(
+        let progress = try? await GettingStarted.load(
             trips: viewModel.activeTrips + viewModel.planningTrips + viewModel.completedTrips,
             members: viewModel.tripMembers,
             hasPassport: hasPassport
         )
-        if !Task.isCancelled { gettingStarted = progress }
+        if !Task.isCancelled, let progress { gettingStarted = progress }
     }
 
     // MARK: - Delete Alert Binding

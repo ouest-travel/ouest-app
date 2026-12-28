@@ -14,6 +14,9 @@ final class ItineraryViewModel {
     // Typed error surface — brief §View-model change.
 
     var failure: OuestError?
+    /// For an action that failed while the itinerary itself is fine. `failure`
+    /// replaces the whole screen.
+    var toast: OuestToast?
 
     var failureDetail: String?
 
@@ -205,6 +208,11 @@ final class ItineraryViewModel {
         var dayDate: Date?
         if let start = trip.startDate {
             dayDate = Calendar.current.date(byAdding: .day, value: nextNumber - 1, to: start)
+            // Plans kept after a shortened trip can sit later than their number.
+            if let last = days.compactMap(\.date).max(),
+               let dayAfter = Calendar.current.date(byAdding: .day, value: 1, to: last) {
+                dayDate = max(dayDate ?? dayAfter, dayAfter)
+            }
         }
 
         do {
@@ -269,16 +277,17 @@ final class ItineraryViewModel {
 
     func moveActivities(from source: ItineraryDay, to target: ItineraryDay) async {
         let nextOrder = (target.sortedActivities.last?.sortOrder ?? -1) + 1
+        var didMove = true
         do {
             try await ItineraryService.moveActivities(source.sortedActivities, to: target.id, startingAt: nextOrder)
             HapticFeedback.success()
         } catch {
-            failure = OuestError(error)
-            failureDetail = error.localizedDescription
+            didMove = false
             HapticFeedback.error()
         }
         // Reload either way: a partial move should show where things landed.
         await loadItinerary()
+        if !didMove { toast = .failure("Couldn't move everything. Check both days and try again.") }
     }
 
     // MARK: - Activity Form Lifecycle
@@ -436,8 +445,7 @@ final class ItineraryViewModel {
             HapticFeedback.success()
             return true
         } catch {
-            failure = OuestError(error)
-            failureDetail = error.localizedDescription
+            HapticFeedback.error()
             return false
         }
     }
@@ -473,9 +481,6 @@ final class ItineraryViewModel {
             HapticFeedback.success()
             return true
         } catch {
-            failure = OuestError(error)
-
-            failureDetail = error.localizedDescription
             HapticFeedback.error()
             return false
         }
@@ -484,6 +489,10 @@ final class ItineraryViewModel {
     // MARK: - Reorder Days
 
     func moveDays(from source: IndexSet, to destination: Int) {
+        // The dates stay where they are and the days move between them, so a
+        // gap before plans kept after the trip isn't closed up.
+        let dates = days.compactMap(\.date)
+        let hasAllDates = dates.count == days.count
         days.move(fromOffsets: source, toOffset: destination)
 
         // Reassign dayNumber (1-indexed) and recalculate dates
@@ -491,7 +500,9 @@ final class ItineraryViewModel {
 
         for i in days.indices {
             days[i].dayNumber = i + 1
-            if let start = trip.startDate {
+            if hasAllDates {
+                days[i].date = dates[i]
+            } else if let start = trip.startDate {
                 days[i].date = calendar.date(byAdding: .day, value: i, to: calendar.startOfDay(for: start))
             }
         }

@@ -14,9 +14,9 @@ enum SavedPlaceService {
             .value
     }
 
-    /// Returns false when the place was already pinned.
-    @discardableResult
-    static func save(_ draft: SavedPlaceDraft) async throws -> Bool {
+    /// Saves a pin. A place that is already pinned stays one pin, and gains
+    /// the new note.
+    static func save(_ draft: SavedPlaceDraft) async throws {
         var draft = draft
         // The city the place is really in beats the trip's destination text.
         if let latitude = draft.latitude, let longitude = draft.longitude,
@@ -42,9 +42,14 @@ enum SavedPlaceService {
                 .from("saved_places")
                 .insert(Row(userId: userId, draft: draft))
                 .execute()
-            return true
         } catch let error as PostgrestError where error.code == "23505" {
-            return false
+            guard let pinned = try await fetch().first(where: draft.isSamePlace),
+                  let note = draft.note(addedTo: pinned.note) else { return }
+            try await SupabaseManager.client
+                .from("saved_places")
+                .update(["note": note])
+                .eq("id", value: pinned.id)
+                .execute()
         }
     }
 

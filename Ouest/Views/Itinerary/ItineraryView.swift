@@ -147,6 +147,7 @@ struct ItineraryView: View {
             // Content stays in place; pull-to-refresh shouldn't replay the entrance.
             await viewModel.loadItinerary()
         }
+        .ouestToast($viewModel.toast)
         .sheet(item: $pinDraft) { draft in
             SavePinSheet(draft: draft)
         }

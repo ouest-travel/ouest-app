@@ -127,9 +127,11 @@ struct Activity: Codable, Identifiable, Sendable {
 
     /// Formatted cost: "$25.00"
     /// What a map pin is labelled: the place, or the title when there is none.
+    /// Quick Add and My Pins put the place in the title and its area ("Shibuya,
+    /// Tokyo, Japan") in the location, which would label every stop the same.
     var pinLabel: String {
         let place = locationName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return place.isEmpty ? title : place
+        return place.isEmpty || place.contains(",") ? title : place
     }
 
     var formattedCost: String? {

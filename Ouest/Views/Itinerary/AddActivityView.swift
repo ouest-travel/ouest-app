@@ -10,10 +10,12 @@ struct AddActivityView: View {
 
     private var isEditing: Bool { viewModel.editingActivity != nil }
 
-    private static let currencies: [(code: String, symbol: String)] = [
-        ("USD", "$"), ("EUR", "\u{20AC}"), ("GBP", "\u{00A3}"), ("CAD", "C$"),
-        ("JPY", "\u{00A5}"), ("AUD", "A$"), ("CHF", "CHF")
-    ]
+    /// The trip's currency first, plus whichever one is selected, so the
+    /// picker always shows what the cost will be saved in.
+    private var currencyCodes: [String] {
+        let codes = CommonCurrency.listIncluding(viewModel.displayCurrency).map(\.code)
+        return codes.contains(viewModel.activityCurrency) ? codes : [viewModel.activityCurrency] + codes
+    }
 
     var body: some View {
         NavigationStack {
@@ -279,12 +281,12 @@ struct AddActivityView: View {
             if viewModel.hasCost {
                 HStack(spacing: OuestTheme.Spacing.md) {
                     Picker("Currency", selection: $viewModel.activityCurrency) {
-                        ForEach(Self.currencies, id: \.code) { c in
-                            Text(c.symbol).tag(c.code)
+                        ForEach(currencyCodes, id: \.self) { code in
+                            Text(code).tag(code)
                         }
                     }
                     .pickerStyle(.menu)
-                    .frame(width: 70)
+                    .fixedSize()
 
                     TextField("Amount", text: $viewModel.activityCostText)
                         .keyboardType(.decimalPad)

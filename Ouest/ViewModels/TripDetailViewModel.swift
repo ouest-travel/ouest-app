@@ -275,6 +275,7 @@ final class TripDetailViewModel {
             let previousDestination = trip?.destination
             let datesChanged = !Self.isSameDay(trip?.startDate, startDate)
                 || !Self.isSameDay(trip?.endDate, endDate)
+            let previousEnd = trip?.endDate
             keptDaysNotice = nil
             let hadStockCover = trip?.hasStockCover ?? false
 
@@ -337,6 +338,7 @@ final class TripDetailViewModel {
                     tripId: tripId,
                     startDate: startDate,
                     endDate: endDate,
+                    previousEnd: previousEnd,
                     removingBlankExtras: datesChanged
                 )
                 if datesChanged, let kept, kept > 0 {

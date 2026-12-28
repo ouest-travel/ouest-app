@@ -109,10 +109,9 @@ enum ItineraryService {
 
     /// Re-align existing itinerary days to a (possibly new) trip date range.
     /// - No existing days: generate the full range.
-    /// - Existing days: the Nth day in dayNumber order gets startDate + (N - 1).
-    ///   We walk by position, not by `dayNumber`, so legacy rows with gaps in
-    ///   their numbering (1, 2, 4 …) still land on consecutive dates.
-    /// - New range longer than existing days: append the missing ones.
+    /// - Existing days: placed by `layout`, which keeps plans outside the trip
+    ///   on their own dates.
+    /// - Dates in the range that have no day: add one.
     /// - New range shorter: keep extra days that have content (we don't delete
     ///   plans because the trip got shorter). With `removingBlankExtras`, drop
     ///   the extra days that have none.
@@ -122,15 +121,16 @@ enum ItineraryService {
         tripId: UUID,
         startDate: Date,
         endDate: Date,
+        previousEnd: Date? = nil,
         removingBlankExtras: Bool = false
     ) async throws -> Int {
         let calendar = Calendar.current
         let startDay = calendar.startOfDay(for: startDate)
         let endDay = calendar.startOfDay(for: endDate)
 
-        var existing = try await fetchDays(tripId: tripId).sorted { $0.dayNumber < $1.dayNumber }
+        let fetched = try await fetchDays(tripId: tripId).sorted { $0.dayNumber < $1.dayNumber }
         let totalDaysInRange = (calendar.dateComponents([.day], from: startDay, to: endDay).day ?? 0) + 1
-        if existing.isEmpty {
+        if fetched.isEmpty {
             _ = try await generateDaysForTrip(
                 tripId: tripId,
                 startDate: startDate,
@@ -139,53 +139,77 @@ enum ItineraryService {
             return 0
         }
 
-        if removingBlankExtras {
-            let blanks = blankExtras(in: existing, keeping: totalDaysInRange)
-            for day in blanks { try await deleteDay(id: day.id) }
-            existing.removeAll { day in blanks.contains { $0.id == day.id } }
-            // Close the gaps. Ascending order only ever moves into a freed number.
-            for (index, day) in existing.enumerated() where day.dayNumber > index + 1 {
-                try await SupabaseManager.client
-                    .from("itinerary_days")
-                    .update(["day_number": index + 1])
-                    .eq("id", value: day.id)
-                    .execute()
-                existing[index].dayNumber = index + 1
-            }
+        let blanks = removingBlankExtras ? blankExtras(in: fetched, keeping: totalDaysInRange) : []
+        let existing = fetched.filter { day in !blanks.contains { $0.id == day.id } }
+        let offsets = layout(existing, firstDate: fetched.first?.date, length: totalDaysInRange, previousEnd: previousEnd)
+        let missing = (0..<max(0, totalDaysInRange)).filter { !offsets.contains($0) }
+        let order = (offsets + missing).sorted()
+
+        for day in blanks { try await deleteDay(id: day.id) }
+
+        // `UNIQUE (trip_id, day_number)`: numbers going down are changed first
+        // to last and numbers going up last to first, so each one moves into a
+        // number that is already free.
+        let renumbered = zip(existing, offsets).compactMap { day, offset -> (day: ItineraryDay, number: Int)? in
+            guard let index = order.firstIndex(of: offset), day.dayNumber != index + 1 else { return nil }
+            return (day, index + 1)
+        }
+        let down = renumbered.filter { $0.number < $0.day.dayNumber }
+        let up = renumbered.filter { $0.number > $0.day.dayNumber }.reversed()
+        for change in down + up {
+            try await SupabaseManager.client
+                .from("itinerary_days")
+                .update(["day_number": change.number])
+                .eq("id", value: change.day.id)
+                .execute()
         }
 
-        for (index, day) in existing.enumerated() {
-            guard let newDate = calendar.date(
-                byAdding: .day,
-                value: index,
-                to: startDay
-            ) else { continue }
+        for (day, offset) in zip(existing, offsets) {
+            guard let newDate = calendar.date(byAdding: .day, value: offset, to: startDay) else { continue }
             if day.date.map({ calendar.isDate($0, inSameDayAs: newDate) }) != true {
                 _ = try await updateDayDate(id: day.id, date: newDate)
             }
         }
 
-        let keptOutside = existing.dropFirst(totalDaysInRange).filter { !$0.isBlank }.count
-        guard totalDaysInRange > existing.count else { return keptOutside }
+        let newDays = missing.compactMap { offset -> CreateDayPayload? in
+            guard let date = calendar.date(byAdding: .day, value: offset, to: startDay),
+                  let index = order.firstIndex(of: offset) else { return nil }
+            return CreateDayPayload(tripId: tripId, dayNumber: index + 1, date: date, title: nil, notes: nil)
+        }
+        if !newDays.isEmpty {
+            _ = try await createDays(newDays)
+        }
 
-        // New rows must not collide with `UNIQUE (trip_id, day_number)`, so
-        // number them past whatever the highest existing day is.
-        let maxExistingNumber = existing.map(\.dayNumber).max() ?? 0
-        var newPayloads: [CreateDayPayload] = []
-        for offset in existing.count..<totalDaysInRange {
-            guard let date = calendar.date(byAdding: .day, value: offset, to: startDay) else { continue }
-            newPayloads.append(CreateDayPayload(
-                tripId: tripId,
-                dayNumber: maxExistingNumber + 1 + (offset - existing.count),
-                date: date,
-                title: nil,
-                notes: nil
-            ))
+        return zip(existing, offsets).filter { $0.1 >= totalDaysInRange && !$0.0.isBlank }.count
+    }
+
+    /// Where each day lands, counted in days from the trip's start.
+    ///
+    /// Days run one after another by position, so gaps close up. The exception
+    /// is a day with plans after the trip ends, now or before this change: it
+    /// keeps its distance from the start, because a dinner booked for the 6th
+    /// is still on the 6th when the trip is cut short on the 2nd.
+    ///
+    /// `firstDate` is the first day's date before the change.
+    static func layout(_ days: [ItineraryDay], firstDate: Date?, length: Int, previousEnd: Date?) -> [Int] {
+        let calendar = Calendar.current
+        var next = 0
+        return days.map { day in
+            var offset = next
+            let wasOutside = if let date = day.date, let previousEnd {
+                calendar.compare(date, to: previousEnd, toGranularity: .day) == .orderedDescending
+            } else {
+                false
+            }
+            if next >= length || wasOutside, let date = day.date, let firstDate {
+                let distance = calendar.dateComponents(
+                    [.day], from: calendar.startOfDay(for: firstDate), to: calendar.startOfDay(for: date)
+                ).day ?? next
+                offset = max(next, distance)
+            }
+            next = offset + 1
+            return offset
         }
-        if !newPayloads.isEmpty {
-            _ = try await createDays(newPayloads)
-        }
-        return keptOutside
     }
 
     /// Days past the new length of the trip that have nothing in them.

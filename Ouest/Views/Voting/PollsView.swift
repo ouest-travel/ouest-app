@@ -45,7 +45,7 @@ struct PollsView: View {
         .navigationTitle("Polls")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if canEdit {
+            if viewModel.canCreatePolls {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         createPoll()
@@ -120,10 +120,10 @@ struct PollsView: View {
         OuestEmptyState(
             symbol: "chart.bar",
             title: "Decide together",
-            message: canEdit
+            message: viewModel.canCreatePolls
                 ? "Ask the group a question and see where everyone lands."
                 : "Polls from the group show up here.",
-            primary: canEdit ? .init("Create poll") { createPoll() } : nil
+            primary: viewModel.canCreatePolls ? .init("Create poll") { createPoll() } : nil
         )
     }
 

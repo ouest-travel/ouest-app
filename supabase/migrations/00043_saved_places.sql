@@ -17,9 +17,11 @@ CREATE TABLE IF NOT EXISTS public.saved_places (
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
--- One pin per place per person.
+-- One pin per place per person. The city keeps two places apart when they
+-- share a name and have no address.
+DROP INDEX IF EXISTS public.idx_saved_places_unique;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_places_unique
-    ON public.saved_places (user_id, lower(name), lower(coalesce(address, '')));
+    ON public.saved_places (user_id, lower(name), lower(coalesce(address, '')), lower(coalesce(city, '')));
 
 ALTER TABLE public.saved_places ENABLE ROW LEVEL SECURITY;
 

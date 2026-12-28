@@ -108,7 +108,13 @@ struct AuthViewModelTests {
         vm.completeOnboarding()
         #expect(!defaults.bool(forKey: AppTourView.pendingKey))
 
+        // So would a trip or profile link opened before signing up.
         defaults.removeObject(forKey: JoinTripView.pendingKey)
+        vm.hasLinkWaiting = true
+        vm.completeOnboarding()
+        #expect(!defaults.bool(forKey: AppTourView.pendingKey))
+
+        vm.hasLinkWaiting = false
         vm.completeOnboarding()
         #expect(defaults.bool(forKey: AppTourView.pendingKey))
     }

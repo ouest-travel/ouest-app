@@ -15,6 +15,9 @@ final class AuthViewModel {
     /// ContentView routes to NewPasswordView while this is true.
     var isPasswordRecovery = false
 
+    /// A trip or profile link is waiting for sign-in and setup to finish.
+    var hasLinkWaiting = false
+
     /// Signed in and past setup, so an invite or shared link can open. Any
     /// earlier and it would cover the screens that give someone their name.
     var isReadyForLinks: Bool {
@@ -373,9 +376,9 @@ final class AuthViewModel {
             errorMessage = "Pick a name and handle before continuing."
             return
         }
-        // Someone with an invite waiting goes straight to that trip. The tour
-        // would cover it, and stays available in Settings.
-        if UserDefaults.standard.string(forKey: JoinTripView.pendingKey) == nil {
+        // Someone who came from an invite or a shared link goes straight to it.
+        // The tour would cover it, and stays available in Settings.
+        if !hasLinkWaiting, UserDefaults.standard.string(forKey: JoinTripView.pendingKey) == nil {
             UserDefaults.standard.set(true, forKey: AppTourView.pendingKey)
         }
         needsOnboarding = false

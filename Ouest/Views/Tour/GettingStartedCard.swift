@@ -64,30 +64,30 @@ struct GettingStarted: Equatable {
     }
 
     /// `trips` in the order they matter to the user; the first is the one the steps open.
-    static func load(trips: [Trip], members: [UUID: [TripMemberPreview]], hasPassport: Bool) async -> GettingStarted? {
+    /// Throws when a check fails, so a failure is never shown as an unfinished step.
+    static func load(trips: [Trip], members: [UUID: [TripMemberPreview]], hasPassport: Bool) async throws -> GettingStarted {
         struct Row: Decodable { let id: UUID }
-        // Without this, everyone would look like a guest on their own trips.
-        guard let userId = try? await SupabaseManager.client.auth.session.user.id else { return nil }
+        let userId = try await SupabaseManager.client.auth.session.user.id
 
-        func hasOwnRow(in table: String, owner: String, tripId: UUID? = nil) async -> Bool {
+        func hasOwnRow(in table: String, owner: String, tripId: UUID? = nil) async throws -> Bool {
             var query = SupabaseManager.client
                 .from(table)
                 .select("id")
                 .eq(owner, value: userId)
             if let tripId { query = query.eq("trip_id", value: tripId) }
-            let rows: [Row]? = try? await query.limit(1).execute().value
-            return rows?.isEmpty == false
+            let rows: [Row] = try await query.limit(1).execute().value
+            return !rows.isEmpty
         }
 
         let ownTrips = trips.filter { $0.createdBy == userId }
 
         if ownTrips.isEmpty, let trip = trips.first(where: { $0.status != .completed }) {
-            let polls = (try? await PollService.fetchPolls(tripId: trip.id)) ?? []
+            let polls = try await PollService.fetchPolls(tripId: trip.id)
             var progress = GettingStarted(
                 joinedTrip: trip.title,
                 hasOpenPoll: polls.contains(where: \.isOpen),
                 hasVoted: polls.contains { $0.sortedOptions.contains { $0.hasVote(by: userId) } },
-                hasPacked: await hasOwnRow(in: "packing_items", owner: "created_by", tripId: trip.id),
+                hasPacked: try await hasOwnRow(in: "packing_items", owner: "created_by", tripId: trip.id),
                 hasPassport: hasPassport
             )
             progress.tripId = trip.id
@@ -96,9 +96,9 @@ struct GettingStarted: Equatable {
 
         var progress = GettingStarted(
             tripCount: ownTrips.count,
-            hasActivity: await hasOwnRow(in: "activities", owner: "created_by"),
+            hasActivity: try await hasOwnRow(in: "itinerary_activities", owner: "created_by"),
             largestCrew: ownTrips.compactMap { members[$0.id]?.count }.max() ?? 0,
-            hasExpense: await hasOwnRow(in: "expenses", owner: "paid_by")
+            hasExpense: try await hasOwnRow(in: "expenses", owner: "paid_by")
         )
         progress.tripId = ownTrips.first?.id
         return progress

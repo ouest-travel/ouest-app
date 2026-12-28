@@ -52,6 +52,23 @@ struct SavedPlaceDraft: Encodable, Sendable, Identifiable {
         case name, address, city, latitude, longitude, category, note
     }
 
+    /// Matches the database's rule for one pin per place (`idx_saved_places_unique`).
+    func isSamePlace(as place: SavedPlace) -> Bool {
+        func key(_ text: String?) -> String { (text ?? "").lowercased() }
+        return key(name) == key(place.name)
+            && key(address) == key(place.address)
+            && key(city) == key(place.city)
+    }
+
+    /// This draft's note with the one already on the pin kept below it. Nil
+    /// when there is nothing new to save.
+    func note(addedTo existing: String?) -> String? {
+        guard let note, !note.isEmpty else { return nil }
+        guard let existing, !existing.isEmpty else { return note }
+        guard !existing.contains(note) else { return nil }
+        return String("\(note)\n\(existing)".prefix(500))
+    }
+
     init(activity: Activity, fallbackCity: String?) {
         name = activity.title
         address = activity.locationName

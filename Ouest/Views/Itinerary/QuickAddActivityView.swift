@@ -11,6 +11,7 @@ struct QuickAddActivityView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var localQuery = ""
     @State private var pins: [SavedPlace] = []
+    @State private var toast: OuestToast?
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
@@ -89,6 +90,7 @@ struct QuickAddActivityView: View {
                         .foregroundStyle(OuestTheme.Colors.brand)
                 }
             }
+            .ouestToast($toast)
             .onAppear {
                 isSearchFocused = true
             }
@@ -112,6 +114,16 @@ struct QuickAddActivityView: View {
         }
     }
 
+    private func finish(_ added: Bool, adding name: String) {
+        if added {
+            dismiss()
+        } else {
+            // The keyboard would cover the message.
+            isSearchFocused = false
+            toast = .failure("Couldn't add \(name). Try again.")
+        }
+    }
+
     // MARK: - My Pins
 
     private var pinnedList: some View {
@@ -120,7 +132,7 @@ struct QuickAddActivityView: View {
                 ForEach(pins) { place in
                     Button {
                         Task {
-                            if await viewModel.addPin(place, toDay: day) { dismiss() }
+                            finish(await viewModel.addPin(place, toDay: day), adding: place.name)
                         }
                     } label: {
                         PinRow(place: place) {
@@ -153,10 +165,7 @@ struct QuickAddActivityView: View {
 
         return Button {
             Task {
-                let success = await viewModel.quickAddActivity(from: item, toDay: day)
-                if success {
-                    dismiss()
-                }
+                finish(await viewModel.quickAddActivity(from: item, toDay: day), adding: item.name ?? "that place")
             }
         } label: {
             HStack(spacing: OuestTheme.Spacing.md) {

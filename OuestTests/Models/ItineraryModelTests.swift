@@ -254,6 +254,27 @@ struct ShortenedTripDayTests {
         #expect(removed.map(\.dayNumber) == [6])
     }
 
+    /// Moving a booking to another date without telling anyone is worse than
+    /// leaving it outside the trip.
+    @Test("Plans left outside a shortened trip keep their dates")
+    func plansKeepDates() {
+        let dinner = [Activity(dayId: UUID(), title: "Dinner")]
+        // Dec 1 to 6 cut to Dec 1 to 2, after blank days 3 to 5 are removed.
+        let kept = [day(1), day(2), day(6, activities: dinner)]
+        #expect(ItineraryService.layout(kept, firstDate: date(1), length: 2, previousEnd: date(6)) == [0, 1, 5])
+        // Saving the trip again must not pull it in.
+        #expect(ItineraryService.layout(kept, firstDate: date(1), length: 2, previousEnd: date(2)) == [0, 1, 5])
+        // Lengthening it again leaves the 3rd to 5th free for new days.
+        #expect(ItineraryService.layout(kept, firstDate: date(1), length: 6, previousEnd: date(2)) == [0, 1, 5])
+    }
+
+    @Test("Days inside the trip still run one after another")
+    func insideDaysCloseGaps() {
+        // Day 2 was deleted by hand.
+        let days = [day(1), day(3), day(4)]
+        #expect(ItineraryService.layout(days, firstDate: date(1), length: 4, previousEnd: date(4)) == [0, 1, 2])
+    }
+
     @Test("The first and last trip days are inside, the next one is outside")
     func outsideBoundaries() {
         let trip = Trip(
@@ -295,6 +316,8 @@ struct CostTotalTests {
     func pinLabel() {
         #expect(activity(1, "JPY", place: "Abura Soba").pinLabel == "Abura Soba")
         #expect(activity(1, "JPY", place: " ").pinLabel == "Stop")
+        // Quick Add stores the area here, the same for every stop in the city.
+        #expect(activity(1, "JPY", place: "Shibuya, Tokyo, Japan").pinLabel == "Stop")
     }
 }
 
@@ -338,6 +361,24 @@ struct PinsAndTourTests {
     func grouped() {
         let groups = SavedPlace.groupedByCity([pin("a", city: nil), pin("b", city: "Tokyo"), pin("c", city: "Paris")])
         #expect(groups.map(\.city) == ["Paris", "Tokyo", "Other"])
+    }
+
+    /// Pinning a place again is how someone adds what they forgot to write down.
+    @Test("Pinning a place again keeps both notes")
+    func pinAgain() {
+        var draft = SavedPlaceDraft(activity: Activity(dayId: UUID(), title: "Boru"), fallbackCity: "Tokyo")
+        #expect(draft.note(addedTo: "Go early") == nil)
+        draft.note = "Order the tonkotsu"
+        #expect(draft.note(addedTo: nil) == "Order the tonkotsu")
+        #expect(draft.note(addedTo: "Go early") == "Order the tonkotsu\nGo early")
+        #expect(draft.note(addedTo: "Order the tonkotsu") == nil)
+    }
+
+    @Test("The same name in another city is a different place")
+    func sameNameOtherCity() {
+        let draft = SavedPlaceDraft(activity: Activity(dayId: UUID(), title: "Central Market"), fallbackCity: "Lisbon")
+        #expect(draft.isSamePlace(as: pin("central market", city: "Lisbon")))
+        #expect(!draft.isSamePlace(as: pin("Central Market", city: "Budapest")))
     }
 
     @Test("A step is done only when the account really has it")

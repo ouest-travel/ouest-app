@@ -101,6 +101,12 @@ final class PollsViewModel {
 
     // MARK: - Computed
 
+    /// Every member votes, but the database lets only owners and editors
+    /// start a poll.
+    var canCreatePolls: Bool {
+        members.first { $0.userId == currentUserId }?.role.canEdit ?? false
+    }
+
     var isFormValid: Bool {
         let trimmedTitle = pollTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else { return false }
