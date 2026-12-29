@@ -223,4 +223,45 @@ struct EntryRequirementModelTests {
         let apiError = EntryRequirementError.apiError(statusCode: 429)
         #expect(apiError.errorDescription?.contains("429") == true)
     }
+
+    // MARK: - Travel Documents
+
+    private func trip(countries: [String]?, startsInDays days: Int?, status: TripStatus = .planning) -> Trip {
+        Trip(
+            id: UUID(), createdBy: UUID(), title: "Trip", destination: "Somewhere",
+            startDate: days.map { Date().addingTimeInterval(Double($0) * 86_400) },
+            status: status, isPublic: false, countryCodes: countries, createdAt: nil
+        )
+    }
+
+    @Test("Reminders cover upcoming trips abroad, matching 3-letter nationalities to 2-letter countries")
+    func remindersForTripsAbroad() {
+        #expect(trip(countries: ["JP"], startsInDays: 5).hasDocumentReminders(nationality: "CAN"))
+        #expect(trip(countries: ["CA", "US"], startsInDays: 5).hasDocumentReminders(nationality: "CAN"))
+        // Without a nationality they can't have checked their requirements.
+        #expect(trip(countries: ["CA"], startsInDays: 5).hasDocumentReminders(nationality: nil))
+    }
+
+    @Test("The screen promises no reminder when none will be sent")
+    func noRemindersPromised() {
+        #expect(!trip(countries: ["CA"], startsInDays: 5).hasDocumentReminders(nationality: "CAN"))
+        #expect(!trip(countries: nil, startsInDays: 5).hasDocumentReminders(nationality: "CAN"))
+        #expect(!trip(countries: ["JP"], startsInDays: nil).hasDocumentReminders(nationality: "CAN"))
+        #expect(!trip(countries: ["JP"], startsInDays: -1).hasDocumentReminders(nationality: "CAN"))
+        #expect(!trip(countries: ["JP"], startsInDays: 5, status: .completed).hasDocumentReminders(nationality: "CAN"))
+    }
+
+    @Test("Adding a passport country moves on to asking for destinations")
+    @MainActor
+    func nationalityPromptClears() async {
+        let viewModel = EntryRequirementsViewModel()
+        let noCountries = trip(countries: nil, startsInDays: 5)
+
+        await viewModel.loadRequirements(for: noCountries, userNationality: nil)
+        #expect(viewModel.needsNationality)
+
+        await viewModel.loadRequirements(for: noCountries, userNationality: "CAN")
+        #expect(!viewModel.needsNationality)
+        #expect(viewModel.needsCountryCodes)
+    }
 }

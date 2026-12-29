@@ -68,6 +68,40 @@ enum EntryRequirementService {
         return results
     }
 
+    // MARK: - Travel Documents
+
+    /// Whether this traveller has marked their documents sorted for the trip.
+    static func areDocumentsSorted(tripId: UUID, userId: UUID) async throws -> Bool {
+        let rows: [TripDocumentStatus] = try await SupabaseManager.client
+            .from("trip_document_status")
+            .select()
+            .eq("trip_id", value: tripId)
+            .eq("user_id", value: userId)
+            .execute()
+            .value
+        return !rows.isEmpty
+    }
+
+    static func setDocumentsSorted(_ sorted: Bool, tripId: UUID, userId: UUID) async throws {
+        if sorted {
+            try await SupabaseManager.client
+                .from("trip_document_status")
+                .upsert(
+                    TripDocumentStatus(tripId: tripId, userId: userId),
+                    onConflict: "trip_id,user_id",
+                    ignoreDuplicates: true
+                )
+                .execute()
+        } else {
+            try await SupabaseManager.client
+                .from("trip_document_status")
+                .delete()
+                .eq("trip_id", value: tripId)
+                .eq("user_id", value: userId)
+                .execute()
+        }
+    }
+
     // MARK: - Country Helpers
 
     /// Normalize a country code to ISO alpha-2 (handles alpha-3 from NationalityPickerView).

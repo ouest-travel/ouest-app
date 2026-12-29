@@ -9,11 +9,16 @@ struct TripDetailView: View {
     var zoomSourceId: UUID? = nil
     var zoomNamespace: Namespace.ID? = nil
 
+    /// Opens Entry Requirements on top once the trip loads, for a tap on a
+    /// travel documents reminder.
+    var opensEntryRequirements = false
+
     @Environment(AuthViewModel.self) private var authViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var viewModel = TripDetailViewModel()
     @State private var showEditTrip = false
     @State private var showMembers = false
+    @State private var showEntryRequirements = false
     @State private var showShareSheet = false
     @State private var showDeleteConfirmation = false
     @State private var contentAppeared = false
@@ -37,9 +42,19 @@ struct TripDetailView: View {
         .navigationDestination(for: ProfileDestination.self) { dest in
             UserProfileView(userId: dest.userId)
         }
+        .navigationDestination(isPresented: $showEntryRequirements) {
+            if let trip = viewModel.trip {
+                EntryRequirementsView(trip: trip, isMember: viewModel.isMember)
+                    .environment(authViewModel)
+            }
+        }
         .zoomDestination(id: zoomSourceId, in: zoomNamespace)
         .task {
+            let isFirstLoad = viewModel.trip == nil
             await viewModel.loadTrip(id: tripId)
+            if opensEntryRequirements, isFirstLoad, viewModel.trip != nil {
+                showEntryRequirements = true
+            }
             withAnimation(OuestTheme.Anim.smooth) {
                 contentAppeared = true
             }
@@ -342,7 +357,7 @@ struct TripDetailView: View {
 
                 // Entry Requirements (already read-only)
                 NavigationLink {
-                    EntryRequirementsView(trip: trip)
+                    EntryRequirementsView(trip: trip, isMember: viewModel.isMember)
                         .environment(authViewModel)
                 } label: {
                     actionButtonLabel("Entry Reqs", icon: "doc.text.magnifyingglass", color: .red, index: 2)

@@ -18,6 +18,8 @@ enum NotificationNav: Hashable {
     case journalForTrip(tripId: UUID, focusEntryId: UUID? = nil)
     /// Polls tab for a trip. Optionally focus a specific poll.
     case pollsForTrip(tripId: UUID, focusPollId: UUID? = nil)
+    /// Entry requirements for a trip, from a travel documents reminder.
+    case entryRequirementsForTrip(tripId: UUID)
 }
 
 struct NotificationsView: View {
@@ -62,6 +64,11 @@ struct NotificationsView: View {
                     TripSectionLoader(tripId: tripId) { trip, _ in
                         // Every member can vote; PollsView checks who can create.
                         PollsView(trip: trip)
+                    }
+                case .entryRequirementsForTrip(let tripId):
+                    TripSectionLoader(tripId: tripId) { trip, _ in
+                        // Only travellers on the trip are sent this reminder.
+                        EntryRequirementsView(trip: trip, isMember: true)
                     }
                 }
             }
@@ -259,6 +266,9 @@ struct NotificationsView: View {
             // trip detail behind it in the back stack for context). We don't
             // have an "activity focus" wire today; that's a follow-up.
             guard let tripId = notification.tripId else { return [] }
+            if notification.isTravelDocuments {
+                return [.trip(id: tripId), .entryRequirementsForTrip(tripId: tripId)]
+            }
             return [.trip(id: tripId)]
 
         case .newPoll:

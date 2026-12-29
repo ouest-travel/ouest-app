@@ -120,3 +120,27 @@ struct EntryRequirementResult: Identifiable, Sendable {
 
     var isSuccess: Bool { response != nil }
 }
+
+// MARK: - Travel Documents
+
+/// A traveller's own "my documents are sorted" mark for one trip.
+struct TripDocumentStatus: Codable, Sendable {
+    let tripId: UUID
+    let userId: UUID
+
+    enum CodingKeys: String, CodingKey {
+        case tripId = "trip_id"
+        case userId = "user_id"
+    }
+}
+
+extension Trip {
+    /// Whether document reminders are still to come for a traveller with this
+    /// nationality. Mirrors `send_travel_document_reminders` (migration 00044):
+    /// an upcoming trip to at least one country other than their own.
+    func hasDocumentReminders(nationality: String?, now: Date = Date()) -> Bool {
+        guard status != .completed, let startDate, startDate > now else { return false }
+        let home = nationality.map(EntryRequirementService.normalizeToAlpha2)
+        return (countryCodes ?? []).contains { EntryRequirementService.normalizeToAlpha2($0) != home }
+    }
+}

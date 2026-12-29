@@ -11,6 +11,7 @@ struct ContentView: View {
     @AppStorage(JoinTripView.pendingKey) private var savedInvite: String?
     @State private var joinedTripId: UUID?
     @State private var linkedTrip: Linked<UUID>?
+    @State private var linkedRequirements: Linked<UUID>?
     @State private var linkedUser: Linked<UUID>?
 
     var body: some View {
@@ -67,6 +68,12 @@ struct ContentView: View {
                     .environment(authViewModel)
             }
         }
+        .sheet(item: $linkedRequirements) { trip in
+            NavigationStack {
+                TripDetailView(tripId: trip.id, opensEntryRequirements: true)
+                    .environment(authViewModel)
+            }
+        }
         .sheet(item: $linkedUser) { user in
             NavigationStack {
                 UserProfileView(userId: user.id)
@@ -107,6 +114,8 @@ struct ContentView: View {
         switch destination {
         case .tripDetail(let id):
             linkedTrip = Linked(id: id)
+        case .tripEntryRequirements(let id):
+            linkedRequirements = Linked(id: id)
         case .userProfile(let id):
             linkedUser = Linked(id: id)
         case .userProfileByHandle(let handle):

@@ -2,7 +2,10 @@ import SwiftUI
 
 struct EntryRequirementsView: View {
     let trip: Trip
+    /// Only travellers on the trip have documents to sort.
+    var isMember = false
     @Environment(AuthViewModel.self) private var authViewModel
+    @Environment(\.dismiss) private var dismiss
     @State private var viewModel = EntryRequirementsViewModel()
     @State private var showEditProfile = false
     @State private var showCountryPicker = false
@@ -27,6 +30,11 @@ struct EntryRequirementsView: View {
         }
         .navigationTitle("Entry Requirements")
         .navigationBarTitleDisplayMode(.inline)
+        .ouestToast($viewModel.toast)
+        .task {
+            guard isMember, let userId = authViewModel.currentUser?.id else { return }
+            await viewModel.loadDocumentStatus(tripId: trip.id, userId: userId)
+        }
         .task {
             await viewModel.loadRequirements(
                 for: trip,
@@ -69,6 +77,22 @@ struct EntryRequirementsView: View {
             if let passport = viewModel.passportCountry {
                 passportHeader(passport)
                     .fadeSlideIn(isVisible: contentAppeared, delay: 0)
+            }
+
+            if isMember, let userId = authViewModel.currentUser?.id,
+               let sorted = viewModel.documentsSorted {
+                TravelDocumentsCard(
+                    isSorted: sorted,
+                    remindsBeforeTrip: trip.hasDocumentReminders(
+                        nationality: authViewModel.currentUser?.nationality
+                    ),
+                    isSaving: viewModel.isSavingDocuments
+                ) { newValue in
+                    Task {
+                        await viewModel.setDocumentsSorted(newValue, tripId: trip.id, userId: userId)
+                    }
+                }
+                .fadeSlideIn(isVisible: contentAppeared, delay: 0.04)
             }
 
             // Requirement cards
@@ -391,8 +415,9 @@ struct EntryRequirementsView: View {
                     .multilineTextAlignment(.center)
             }
 
-            OuestButton(title: "Edit Trip") {
-                // Navigate back — the user can edit the trip from TripDetailView
+            // Countries are edited from the trip screen, one step back.
+            OuestButton(title: "Back to trip") {
+                dismiss()
             }
             .frame(width: 200)
 
@@ -400,6 +425,78 @@ struct EntryRequirementsView: View {
         }
         .padding(OuestTheme.Spacing.xl)
     }
+}
+
+// MARK: - Travel Documents Card
+
+/// Where a traveller says their documents are ready, which ends the reminders.
+struct TravelDocumentsCard: View {
+    let isSorted: Bool
+    let remindsBeforeTrip: Bool
+    let isSaving: Bool
+    let onChange: (Bool) -> Void
+
+    var body: some View {
+        OuestCard {
+            VStack(alignment: .leading, spacing: OuestTheme.Spacing.md) {
+                HStack(alignment: .top, spacing: OuestTheme.Spacing.md) {
+                    Image(systemName: isSorted ? "checkmark.circle.fill" : "person.text.rectangle")
+                        .font(OuestTheme.Icon.control)
+                        .foregroundStyle(isSorted ? OuestTheme.Colors.successFill : OuestTheme.Colors.brandInk)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: OuestTheme.Spacing.xxs) {
+                        Text(isSorted ? "Your documents are sorted" : "Get your documents ready")
+                            .font(OuestTheme.Typography.cardTitle)
+                            .foregroundStyle(OuestTheme.Colors.textPrimary)
+                        Text(message)
+                            .font(OuestTheme.Typography.caption)
+                            .foregroundStyle(OuestTheme.Colors.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityElement(children: .combine)
+
+                OuestButton(
+                    title: isSorted ? "Mark as not sorted" : "Mark as sorted",
+                    style: isSorted ? .secondary : .primary,
+                    isLoading: isSaving
+                ) {
+                    onChange(!isSorted)
+                }
+            }
+        }
+        .animation(OuestTheme.Anim.quick, value: isSorted)
+    }
+
+    private var message: String {
+        if isSorted {
+            return remindsBeforeTrip
+                ? "We won't remind you about them again for this trip."
+                : "Passport, visas and registrations are ready for this trip."
+        }
+        let ask = "Mark them as sorted once your passport, visas and registrations are ready."
+        return remindsBeforeTrip ? ask + " We'll remind you as the trip gets closer." : ask
+    }
+}
+
+#Preview("Travel documents") {
+    VStack(spacing: OuestTheme.Layout.stackGap) {
+        TravelDocumentsCard(isSorted: false, remindsBeforeTrip: true, isSaving: false) { _ in }
+        TravelDocumentsCard(isSorted: true, remindsBeforeTrip: true, isSaving: false) { _ in }
+    }
+    .padding(OuestTheme.Layout.pageGutter)
+    .background(OuestTheme.Colors.background)
+}
+
+#Preview("Travel documents, dark") {
+    VStack(spacing: OuestTheme.Layout.stackGap) {
+        TravelDocumentsCard(isSorted: false, remindsBeforeTrip: true, isSaving: false) { _ in }
+        TravelDocumentsCard(isSorted: true, remindsBeforeTrip: true, isSaving: false) { _ in }
+    }
+    .padding(OuestTheme.Layout.pageGutter)
+    .background(OuestTheme.Colors.background)
+    .preferredColorScheme(.dark)
 }
 
 #Preview {

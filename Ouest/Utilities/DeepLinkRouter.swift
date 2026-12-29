@@ -8,6 +8,8 @@ enum DeepLinkRouter {
     enum Destination: Equatable {
         case joinTrip(code: String)
         case tripDetail(id: UUID)
+        /// A trip with its Entry Requirements open, from a documents reminder.
+        case tripEntryRequirements(id: UUID)
         case userProfile(id: UUID)
         /// Resolved asynchronously by ContentView via TripService.fetchProfile(byHandle:).
         /// Distinct case so the handler knows it must do a lookup before navigating.
@@ -26,7 +28,9 @@ enum DeepLinkRouter {
             return .userProfile(id: id)
         default:
             guard let tripId = notification.tripId else { return nil }
-            return .tripDetail(id: tripId)
+            return notification.isTravelDocuments
+                ? .tripEntryRequirements(id: tripId)
+                : .tripDetail(id: tripId)
         }
     }
 

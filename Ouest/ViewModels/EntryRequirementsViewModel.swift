@@ -9,6 +9,10 @@ final class EntryRequirementsViewModel {
     var isLoading = false
     var needsNationality = false
     var needsCountryCodes = false
+    /// Nil until loaded, and if it can't be, so the screen never guesses.
+    var documentsSorted: Bool?
+    var isSavingDocuments = false
+    var toast: OuestToast?
 
     /// Load visa requirements for each destination country in the trip.
     func loadRequirements(for trip: Trip, userNationality: String?) async {
@@ -17,6 +21,7 @@ final class EntryRequirementsViewModel {
             needsNationality = true
             return
         }
+        needsNationality = false
 
         // Validate destination countries
         guard let destinations = trip.countryCodes, !destinations.isEmpty else {
@@ -25,7 +30,6 @@ final class EntryRequirementsViewModel {
         }
 
         passportCountry = passport
-        needsNationality = false
         needsCountryCodes = false
         isLoading = true
 
@@ -35,5 +39,29 @@ final class EntryRequirementsViewModel {
         )
 
         isLoading = false
+    }
+
+    // MARK: - Travel Documents
+
+    func loadDocumentStatus(tripId: UUID, userId: UUID) async {
+        documentsSorted = try? await EntryRequirementService.areDocumentsSorted(tripId: tripId, userId: userId)
+    }
+
+    /// Shows the change straight away and puts it back if the save fails.
+    func setDocumentsSorted(_ sorted: Bool, tripId: UUID, userId: UUID) async {
+        guard !isSavingDocuments else { return }
+        isSavingDocuments = true
+        defer { isSavingDocuments = false }
+
+        let previous = documentsSorted
+        documentsSorted = sorted
+        do {
+            try await EntryRequirementService.setDocumentsSorted(sorted, tripId: tripId, userId: userId)
+            HapticFeedback.success()
+        } catch {
+            documentsSorted = previous
+            HapticFeedback.error()
+            toast = .failure("Couldn't save your documents status")
+        }
     }
 }

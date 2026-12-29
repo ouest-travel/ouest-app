@@ -319,6 +319,31 @@ struct NotificationModelTests {
         #expect(dict["trip_updates"] as? Bool == false)
     }
 
+    @Test("Turning off travel reminders is saved, and they are on by default")
+    func travelRemindersPreference() throws {
+        let legacy = """
+        {"user_id": "11111111-1111-1111-1111-111111111111", "trip_updates": false}
+        """.data(using: .utf8)!
+        #expect(try JSONDecoder().decode(NotificationPreference.self, from: legacy).travelReminders == true)
+
+        let prefs = NotificationPreference(userId: UUID(), travelReminders: false)
+        let dict = try JSONSerialization.jsonObject(with: JSONEncoder().encode(prefs)) as! [String: Any]
+        #expect(dict["travel_reminders"] as? Bool == false)
+    }
+
+    @Test("A documents reminder opens entry requirements; other trip alerts open the trip")
+    func travelDocumentsRouting() {
+        let tripId = UUID()
+        func alert(kind: String) -> AppNotification {
+            AppNotification(
+                userId: UUID(), type: .newActivity, title: "t", body: "b",
+                data: ["trip_id": tripId.uuidString, "kind": kind]
+            )
+        }
+        #expect(DeepLinkRouter.destination(from: alert(kind: "travel_documents")) == .tripEntryRequirements(id: tripId))
+        #expect(DeepLinkRouter.destination(from: alert(kind: "trip_updated")) == .tripDetail(id: tripId))
+    }
+
     // MARK: - DeviceTokenPayload
 
     @Test("DeviceTokenPayload encodes with snake_case keys")

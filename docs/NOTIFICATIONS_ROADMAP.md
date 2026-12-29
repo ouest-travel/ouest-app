@@ -69,33 +69,12 @@ Effort: ~4h. Best done after beta has shown which trips actually go stale.
 
 ### 2. Trip-imminent practical reminders
 
-Sample copy you've already approved:
+Built in migration `00044`. Each traveller who hasn't marked their documents
+as sorted is reminded 30, 14, 3 and 1 days before a trip abroad, and the tap
+opens Entry Requirements. Sent as `new_activity` with `kind: travel_documents`.
 
-- "Your trip is coming up ✈️ Time to double-check your documents and entry
-  requirements."
-- "Passport? Visa? Good vibes? 🌍 Make sure you're travel-ready for your
-  upcoming trip."
-- "Departure countdown: ⏳ Have you checked entry requirements yet?"
-- "Before you board… make sure your travel docs are sorted 🛂"
-- "Your trip is almost here 👀 Don't forget to review visas, passports, and
-  entry rules."
-
-**Trigger conditions**: fire **once each** at T-14, T-7, T-3, T-1 days
-before `trips.start_date`.
-
-**Infrastructure needed:**
-
-- Same `pg_cron` setup as above.
-- Daily cron job: `SELECT trips WHERE start_date - today IN (1, 3, 7, 14)
-  AND status <> 'completed' AND NOT EXISTS (matching reminder row)`.
-- Add `trip_reminders_sent` table (or columns on trips) tracking which
-  pre-trip windows have already been notified, so the daily cron is
-  idempotent if it runs twice.
-- Notification routes to **Entry Reqs** section (already exists in the
-  trip detail). New `NotificationType.tripImminent` + routing.
-
-Effort: ~3h. Highest practical value of the bunch — these alerts genuinely
-prevent gate disasters.
+Not covered: trips with no countries set, and whether a visa is actually
+needed (the database doesn't know; the app looks it up live).
 
 ---
 

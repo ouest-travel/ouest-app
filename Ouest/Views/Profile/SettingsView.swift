@@ -65,6 +65,7 @@ struct SettingsView: View {
                     notificationToggle("Polls", icon: "chart.bar", isOn: prefs.newPolls)
                     notificationToggle("Journal Entries", icon: "book", isOn: prefs.journalEntries)
                     notificationToggle("Trip Updates", icon: "square.and.pencil", isOn: prefs.tripUpdates)
+                    notificationToggle("Travel Documents", icon: "person.text.rectangle", isOn: prefs.travelReminders)
                 } header: {
                     Text("Notifications")
                 } footer: {

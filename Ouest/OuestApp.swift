@@ -38,7 +38,10 @@ struct OuestApp: App {
                             }
                         default:
                             if let tripId = (userInfo["trip_id"] as? String).flatMap(UUID.init(uuidString:)) {
-                                pendingDeepLink = .tripDetail(id: tripId)
+                                let isDocuments = userInfo["kind"] as? String == AppNotification.travelDocumentsKind
+                                pendingDeepLink = isDocuments
+                                    ? .tripEntryRequirements(id: tripId)
+                                    : .tripDetail(id: tripId)
                             }
                         }
                     }

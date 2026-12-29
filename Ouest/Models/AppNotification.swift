@@ -128,8 +128,19 @@ struct AppNotification: Codable, Identifiable, Sendable {
     /// builds that only know the original types still decode them.
     var isTripUpdate: Bool { data["kind"] == "trip_updated" }
 
-    var displayIcon: String { isTripUpdate ? "square.and.pencil" : type.icon }
-    var displayColor: Color { isTripUpdate ? .teal : type.color }
+    /// Pre-trip document reminders, sent as `new_activity` for the same reason.
+    var isTravelDocuments: Bool { data["kind"] == Self.travelDocumentsKind }
+    static let travelDocumentsKind = "travel_documents"
+
+    var displayIcon: String {
+        if isTravelDocuments { return "person.text.rectangle" }
+        return isTripUpdate ? "square.and.pencil" : type.icon
+    }
+
+    var displayColor: Color {
+        if isTravelDocuments { return .red }
+        return isTripUpdate ? .teal : type.color
+    }
 
     private func uuid(for key: String) -> UUID? {
         guard let str = data[key] else { return nil }
@@ -199,6 +210,7 @@ struct NotificationPreference: Codable, Sendable {
     var journalEntries: Bool
     var newActivities: Bool
     var tripUpdates: Bool
+    var travelReminders: Bool
 
     enum CodingKeys: String, CodingKey {
         case userId = "user_id"
@@ -211,6 +223,7 @@ struct NotificationPreference: Codable, Sendable {
         case journalEntries = "journal_entries"
         case newActivities = "new_activities"
         case tripUpdates = "trip_updates"
+        case travelReminders = "travel_reminders"
     }
 
     init(from decoder: Decoder) throws {
@@ -225,6 +238,7 @@ struct NotificationPreference: Codable, Sendable {
         journalEntries = try container.decodeIfPresent(Bool.self, forKey: .journalEntries) ?? true
         newActivities = try container.decodeIfPresent(Bool.self, forKey: .newActivities) ?? true
         tripUpdates = try container.decodeIfPresent(Bool.self, forKey: .tripUpdates) ?? true
+        travelReminders = try container.decodeIfPresent(Bool.self, forKey: .travelReminders) ?? true
     }
 
     init(
@@ -237,7 +251,8 @@ struct NotificationPreference: Codable, Sendable {
         newPolls: Bool = true,
         journalEntries: Bool = true,
         newActivities: Bool = true,
-        tripUpdates: Bool = true
+        tripUpdates: Bool = true,
+        travelReminders: Bool = true
     ) {
         self.userId = userId
         self.tripInvites = tripInvites
@@ -249,6 +264,7 @@ struct NotificationPreference: Codable, Sendable {
         self.journalEntries = journalEntries
         self.newActivities = newActivities
         self.tripUpdates = tripUpdates
+        self.travelReminders = travelReminders
     }
 
     /// Returns a new preference with all defaults (everything enabled).
