@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Shared progress view shown while the AI itinerary Edge Function is running.
