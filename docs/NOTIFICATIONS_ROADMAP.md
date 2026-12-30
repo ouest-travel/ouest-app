@@ -69,8 +69,8 @@ Effort: ~4h. Best done after beta has shown which trips actually go stale.
 
 ### 2. Trip-imminent practical reminders
 
-Built in migration `00044`. Each traveller who hasn't marked their documents
-as sorted is reminded 30, 14, 3 and 1 days before a trip abroad, and the tap
+Built in migration `00044`. Each traveller who hasn't ticked off their whole
+documents checklist is reminded 30, 14, 3 and 1 days before a trip abroad, and the tap
 opens Entry Requirements. Sent as `new_activity` with `kind: travel_documents`.
 
 Not covered: trips with no countries set, and whether a visa is actually

@@ -9,10 +9,16 @@ final class EntryRequirementsViewModel {
     var isLoading = false
     var needsNationality = false
     var needsCountryCodes = false
+    /// The trip only visits the traveller's own country.
+    var staysHome = false
     /// Nil until loaded, and if it can't be, so the screen never guesses.
-    var documentsSorted: Bool?
-    var isSavingDocuments = false
+    var documentStatus: TripDocumentStatus?
     var toast: OuestToast?
+
+    private var savedStatus: TripDocumentStatus?
+    private var isSavingDocuments = false
+
+    var documents: [TravelDocument] { TravelDocument.checklist(for: results) }
 
     /// Load visa requirements for each destination country in the trip.
     func loadRequirements(for trip: Trip, userNationality: String?) async {
@@ -31,11 +37,20 @@ final class EntryRequirementsViewModel {
 
         passportCountry = passport
         needsCountryCodes = false
+
+        // Nobody needs a visa for their own country, and the lookup refuses it.
+        let home = EntryRequirementService.normalizeToAlpha2(passport)
+        let abroad = destinations.filter { EntryRequirementService.normalizeToAlpha2($0) != home }
+        staysHome = abroad.isEmpty
+        guard !staysHome else {
+            results = []
+            return
+        }
         isLoading = true
 
         results = await EntryRequirementService.checkVisas(
             passport: passport,
-            destinations: destinations
+            destinations: abroad
         )
 
         isLoading = false
@@ -43,25 +58,60 @@ final class EntryRequirementsViewModel {
 
     // MARK: - Travel Documents
 
+    /// Nothing is written until the traveller ticks something, so looking up
+    /// a trip to see what it would take leaves no trace.
     func loadDocumentStatus(tripId: UUID, userId: UUID) async {
-        documentsSorted = try? await EntryRequirementService.areDocumentsSorted(tripId: tripId, userId: userId)
+        do {
+            savedStatus = try await EntryRequirementService.documentStatus(tripId: tripId, userId: userId)
+            documentStatus = savedStatus ?? TripDocumentStatus(tripId: tripId, userId: userId)
+        } catch {
+            documentStatus = nil
+        }
     }
 
-    /// Shows the change straight away and puts it back if the save fails.
-    func setDocumentsSorted(_ sorted: Bool, tripId: UUID, userId: UUID) async {
+    func toggle(_ document: TravelDocument) async {
+        guard var status = documentStatus else { return }
+        if let index = status.done.firstIndex(of: document.id) {
+            status.done.remove(at: index)
+        } else {
+            status.done.append(document.id)
+        }
+        status.allDone = isComplete(status)
+        documentStatus = status
+        status.allDone ? HapticFeedback.success() : HapticFeedback.selection()
+        await saveDocuments()
+    }
+
+    /// What a country asks for can change after the last tick. Puts the saved
+    /// answer right, but only when every country could be looked up.
+    func refreshCompletion() async {
+        guard var status = savedStatus, !results.isEmpty, results.allSatisfy(\.isSuccess) else { return }
+        status.allDone = isComplete(status)
+        documentStatus = status
+        await saveDocuments()
+    }
+
+    private func isComplete(_ status: TripDocumentStatus) -> Bool {
+        documents.allSatisfy { status.done.contains($0.id) }
+    }
+
+    /// Ticks show straight away. Any made during a save go out in the next
+    /// one, and a failed save goes back to what the server has.
+    private func saveDocuments() async {
         guard !isSavingDocuments else { return }
         isSavingDocuments = true
         defer { isSavingDocuments = false }
 
-        let previous = documentsSorted
-        documentsSorted = sorted
-        do {
-            try await EntryRequirementService.setDocumentsSorted(sorted, tripId: tripId, userId: userId)
-            HapticFeedback.success()
-        } catch {
-            documentsSorted = previous
-            HapticFeedback.error()
-            toast = .failure("Couldn't save your documents status")
+        while let status = documentStatus, status != savedStatus {
+            do {
+                try await EntryRequirementService.saveDocumentStatus(status)
+                savedStatus = status
+            } catch {
+                documentStatus = savedStatus ?? TripDocumentStatus(tripId: status.tripId, userId: status.userId)
+                HapticFeedback.error()
+                toast = .failure("Couldn't save your checklist")
+                return
+            }
         }
     }
 }

@@ -215,13 +215,13 @@ struct EntryRequirementModelTests {
 
     // MARK: - Error Types
 
-    @Test("EntryRequirementError descriptions")
-    func errorDescriptions() {
-        let invalidResponse = EntryRequirementError.invalidResponse
-        #expect(invalidResponse.errorDescription != nil)
-
-        let apiError = EntryRequirementError.apiError(statusCode: 429)
-        #expect(apiError.errorDescription?.contains("429") == true)
+    @Test("A failed lookup shows the server's own message")
+    func errorDescriptions() throws {
+        let reply = try JSONDecoder().decode(
+            VisaCheckReply.self, from: Data(#"{"success": false, "error": "Try again tomorrow."}"#.utf8)
+        )
+        #expect(!reply.success)
+        #expect(EntryRequirementError.lookupFailed(reply.error ?? "").localizedDescription == "Try again tomorrow.")
     }
 
     // MARK: - Travel Documents
@@ -263,5 +263,56 @@ struct EntryRequirementModelTests {
         await viewModel.loadRequirements(for: noCountries, userNationality: "CAN")
         #expect(!viewModel.needsNationality)
         #expect(viewModel.needsCountryCodes)
+    }
+
+    // MARK: - Documents Checklist
+
+    private func result(
+        _ code: String, _ name: String, rule: String, color: String,
+        validity: String? = nil, registrations: [String]? = nil
+    ) -> EntryRequirementResult {
+        EntryRequirementResult(
+            destinationCode: code, destinationName: name,
+            response: VisaCheckData(
+                passport: PassportInfo(code: "CA", name: "Canada"),
+                destination: DestinationInfo(
+                    code: code, name: name, continent: nil, capital: nil, currencyCode: nil, currency: nil,
+                    passportValidity: validity, phoneCode: nil, timezone: nil, embassyUrl: nil
+                ),
+                mandatoryRegistration: nil,
+                mandatoryRegistrations: registrations?.map { MandatoryRegistration(name: $0, color: nil, link: nil) },
+                visaRules: VisaRules(
+                    primaryRule: VisaRule(name: rule, duration: nil, color: color, link: nil), secondaryRule: nil
+                )
+            ),
+            error: nil
+        )
+    }
+
+    @Test("The checklist asks only for what each country needs")
+    func checklistItems() {
+        let items = TravelDocument.checklist(for: [
+            result("VN", "Vietnam", rule: "eVisa", color: "blue", validity: "6 months"),
+            result("TH", "Thailand", rule: "Visa not required", color: "green", registrations: ["TDAC", "Health form"]),
+        ])
+        #expect(items.map(\.id) == ["passport", "visa:VN", "registration:TH:TDAC", "registration:TH:Health form"])
+        #expect(items[0].detail == "Vietnam: 6 months")
+        #expect(items[1].title == "Vietnam: eVisa")
+    }
+
+    @Test("A country that couldn't be checked stays on the list")
+    func checklistKeepsFailedLookups() {
+        let failed = EntryRequirementResult(destinationCode: "VN", destinationName: "Vietnam", response: nil, error: "x")
+        #expect(TravelDocument.checklist(for: [failed]).map(\.id) == ["passport", "visa:VN"])
+    }
+
+    @Test("A trip within the passport country has nothing to look up")
+    @MainActor
+    func staysHome() async {
+        let viewModel = EntryRequirementsViewModel()
+        await viewModel.loadRequirements(for: trip(countries: ["CA"], startsInDays: 5), userNationality: "CAN")
+        #expect(viewModel.staysHome)
+        #expect(viewModel.results.isEmpty)
+        #expect(!viewModel.needsCountryCodes)
     }
 }

@@ -54,6 +54,14 @@ class AppDelegate: NSObject, UIApplicationDelegate, @unchecked Sendable {
 final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     static let shared = NotificationDelegate()
 
+    /// The last tapped notification, kept until the app is ready to open it.
+    @MainActor private var tappedPayload: [AnyHashable: Any]?
+
+    @MainActor func takeTappedPayload() -> [AnyHashable: Any]? {
+        defer { tappedPayload = nil }
+        return tappedPayload
+    }
+
     /// Show banner even when the app is in the foreground.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
@@ -72,12 +80,13 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @u
         let userInfo = response.notification.request.content.userInfo
         print("[Push] Notification tapped: \(userInfo)")
 
-        // Post Foundation notification so SwiftUI can pick up the destination
-        NotificationCenter.default.post(
-            name: .notificationTapped,
-            object: nil,
-            userInfo: userInfo
-        )
+        // Post Foundation notification so SwiftUI can pick up the destination.
+        // UIKit calls this on the main thread.
+        nonisolated(unsafe) let payload = userInfo
+        MainActor.assumeIsolated {
+            tappedPayload = payload
+            NotificationCenter.default.post(name: .notificationTapped, object: nil)
+        }
 
         completionHandler()
     }

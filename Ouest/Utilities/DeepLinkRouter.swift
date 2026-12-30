@@ -34,6 +34,19 @@ enum DeepLinkRouter {
         }
     }
 
+    /// Where tapping a push goes. Told by the ids it carries rather than its
+    /// `type`, which most pushes were sent without until migration 00045.
+    static func destination(fromPush userInfo: [AnyHashable: Any]) -> Destination? {
+        func id(_ key: String) -> UUID? {
+            (userInfo[key] as? String).flatMap(UUID.init(uuidString:))
+        }
+        if let followerId = id("follower_id") { return .userProfile(id: followerId) }
+        guard let tripId = id("trip_id") else { return nil }
+        return userInfo["kind"] as? String == AppNotification.travelDocumentsKind
+            ? .tripEntryRequirements(id: tripId)
+            : .tripDetail(id: tripId)
+    }
+
     /// Hosts we accept Universal Links from. `links.ouest.travel` is the
     /// pre-existing host (still in entitlements as of this change);
     /// `ouest.travel` is added for share/preview URLs (/t/, /u/).

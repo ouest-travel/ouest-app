@@ -26,26 +26,17 @@ struct OuestApp: App {
                         pendingDeepLink = DeepLinkRouter.parse(url: url)
                     }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .notificationTapped)) { output in
-                    guard let userInfo = output.userInfo else { return }
-                    // Parse APNs payload into a deep-link destination
-                    if let typeString = userInfo["type"] as? String,
-                       let type = NotificationType(rawValue: typeString) {
-                        switch type {
-                        case .newFollower:
-                            if let followerId = (userInfo["follower_id"] as? String).flatMap(UUID.init(uuidString:)) {
-                                pendingDeepLink = .userProfile(id: followerId)
-                            }
-                        default:
-                            if let tripId = (userInfo["trip_id"] as? String).flatMap(UUID.init(uuidString:)) {
-                                let isDocuments = userInfo["kind"] as? String == AppNotification.travelDocumentsKind
-                                pendingDeepLink = isDocuments
-                                    ? .tripEntryRequirements(id: tripId)
-                                    : .tripDetail(id: tripId)
-                            }
-                        }
-                    }
+                .onReceive(NotificationCenter.default.publisher(for: .notificationTapped)) { _ in
+                    openTappedNotification()
                 }
+                // A tap that launches the app can arrive before the line above is listening.
+                .onAppear { openTappedNotification() }
         }
+    }
+
+    private func openTappedNotification() {
+        guard let userInfo = NotificationDelegate.shared.takeTappedPayload(),
+              let destination = DeepLinkRouter.destination(fromPush: userInfo) else { return }
+        pendingDeepLink = destination
     }
 }

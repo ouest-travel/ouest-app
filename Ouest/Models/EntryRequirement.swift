@@ -7,15 +7,29 @@ struct VisaCheckResponse: Codable, Sendable {
     let data: VisaCheckData
 }
 
+/// What the `visa-check` Edge Function answers.
+struct VisaCheckReply: Decodable, Sendable {
+    let success: Bool
+    let data: VisaCheckData?
+    let error: String?
+}
+
 struct VisaCheckData: Codable, Sendable {
     let passport: PassportInfo
     let destination: DestinationInfo
     let mandatoryRegistration: MandatoryRegistration?
+    /// Every required form. The field above only ever holds the first.
+    var mandatoryRegistrations: [MandatoryRegistration]? = nil
     let visaRules: VisaRules
+
+    var registrations: [MandatoryRegistration] {
+        mandatoryRegistrations ?? [mandatoryRegistration].compactMap { $0 }
+    }
 
     enum CodingKeys: String, CodingKey {
         case passport, destination
         case mandatoryRegistration = "mandatory_registration"
+        case mandatoryRegistrations = "mandatory_registrations"
         case visaRules = "visa_rules"
     }
 }
@@ -123,14 +137,73 @@ struct EntryRequirementResult: Identifiable, Sendable {
 
 // MARK: - Travel Documents
 
-/// A traveller's own "my documents are sorted" mark for one trip.
-struct TripDocumentStatus: Codable, Sendable {
+/// What a traveller has ticked off on their own documents checklist for one trip.
+struct TripDocumentStatus: Codable, Equatable, Sendable {
     let tripId: UUID
     let userId: UUID
+    /// `TravelDocument` ids.
+    var done: [String] = []
+    /// Ends the reminders. Saved because the database doesn't know visa rules,
+    /// so it can't tell which documents this trip needs.
+    var allDone = false
 
     enum CodingKeys: String, CodingKey {
         case tripId = "trip_id"
         case userId = "user_id"
+        case done
+        case allDone = "all_done"
+    }
+}
+
+/// One line of the documents checklist.
+struct TravelDocument: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let detail: String?
+
+    /// The passport, then whatever each country asks for. A country that
+    /// couldn't be looked up stays on the list, so a failed lookup never
+    /// passes for "nothing needed".
+    static func checklist(for results: [EntryRequirementResult]) -> [TravelDocument] {
+        let validity = results.compactMap { result in
+            result.response?.destination.passportValidity
+                .flatMap { $0.isEmpty ? nil : "\(result.destinationName): \($0)" }
+        }
+        let passport = TravelDocument(
+            id: "passport",
+            title: "Passport valid for long enough",
+            detail: validity.isEmpty
+                ? "Many countries want months left on it after you arrive."
+                : validity.joined(separator: "\n")
+        )
+
+        return [passport] + results.flatMap { result -> [TravelDocument] in
+            let code = result.destinationCode.uppercased()
+            guard let data = result.response else {
+                return [TravelDocument(
+                    id: "visa:\(code)",
+                    title: "\(result.destinationName): check if you need a visa",
+                    detail: nil
+                )]
+            }
+            var items: [TravelDocument] = []
+            // The colour is the status. Green means no visa is needed.
+            if let rule = data.visaRules.primaryRule, VisaColor(apiColor: rule.color) != .green {
+                let names = [rule.name, data.visaRules.secondaryRule?.name].compactMap { $0 }
+                items.append(TravelDocument(
+                    id: "visa:\(code)",
+                    title: "\(result.destinationName): \(names.joined(separator: " or "))",
+                    detail: nil
+                ))
+            }
+            return items + data.registrations.map {
+                TravelDocument(
+                    id: "registration:\(code):\($0.name)",
+                    title: "\(result.destinationName): \($0.name)",
+                    detail: "Register before you travel"
+                )
+            }
+        }
     }
 }
 

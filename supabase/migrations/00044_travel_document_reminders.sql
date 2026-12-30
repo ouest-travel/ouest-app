@@ -1,14 +1,15 @@
 -- Travel document reminders.
 --
--- As a trip abroad gets close, each traveller who hasn't marked their
--- documents as sorted is reminded 30, 14, 3 and 1 days before it starts. The
+-- As a trip abroad gets close, each traveller who hasn't ticked off everything
+-- on their documents checklist is reminded 30, 14, 3 and 1 days before it starts. The
 -- first has to be weeks ahead: a Schengen visa, for one, must be applied for at
 -- least 15 days before the trip. The last two catch what's been forgotten.
 --
--- 1. trip_document_status: one row per traveller who has sorted their
---    documents for a trip. No row means not sorted.
--- 2. Adding a country to a trip clears those rows, since the new country may
---    need documents nobody has checked.
+-- 1. trip_document_status: what each traveller has ticked off for a trip. No
+--    row until the first tick.
+-- 2. Adding a country to a trip makes every checklist unfinished again, since
+--    the new country may need documents nobody has checked. A new passport
+--    country starts it over.
 -- 3. A daily job writes the reminders. The INSERT into notifications sends the
 --    push, as it does for every other notification.
 --
@@ -18,12 +19,15 @@
 -- countries set gets no reminder.
 
 -- ============================================================
--- 1. Who has sorted their documents
+-- 1. What each traveller has ticked off
 -- ============================================================
 CREATE TABLE IF NOT EXISTS public.trip_document_status (
     trip_id     uuid NOT NULL REFERENCES public.trips(id) ON DELETE CASCADE,
     user_id     uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-    sorted_at   timestamptz NOT NULL DEFAULT now(),
+    -- Item ids made by the app: passport, visa:VN, registration:TH:TDAC
+    done        text[] NOT NULL DEFAULT '{}' CHECK (cardinality(done) <= 200),
+    -- Written by the app, which knows what the trip needs. Ends the reminders.
+    all_done    boolean NOT NULL DEFAULT false,
     PRIMARY KEY (trip_id, user_id)
 );
 
@@ -34,21 +38,22 @@ CREATE POLICY "Travellers can view their own document status"
     ON public.trip_document_status FOR SELECT TO authenticated
     USING (user_id = auth.uid());
 
-DROP POLICY IF EXISTS "Members can mark their documents sorted" ON public.trip_document_status;
-CREATE POLICY "Members can mark their documents sorted"
+DROP POLICY IF EXISTS "Members can start their own document checklist" ON public.trip_document_status;
+CREATE POLICY "Members can start their own document checklist"
     ON public.trip_document_status FOR INSERT TO authenticated
     WITH CHECK (user_id = auth.uid() AND public.is_trip_member(trip_id, auth.uid()));
 
-DROP POLICY IF EXISTS "Travellers can clear their own document status" ON public.trip_document_status;
-CREATE POLICY "Travellers can clear their own document status"
-    ON public.trip_document_status FOR DELETE TO authenticated
-    USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Members can update their own document checklist" ON public.trip_document_status;
+CREATE POLICY "Members can update their own document checklist"
+    ON public.trip_document_status FOR UPDATE TO authenticated
+    USING (user_id = auth.uid())
+    WITH CHECK (user_id = auth.uid() AND public.is_trip_member(trip_id, auth.uid()));
 
 ALTER TABLE public.notification_preferences
     ADD COLUMN IF NOT EXISTS travel_reminders boolean NOT NULL DEFAULT true;
 
 -- ============================================================
--- 2. A new country means checking again
+-- 2. A new country or passport means checking again
 -- ============================================================
 -- to_jsonb, as in 00035, because country_codes was added outside these files.
 CREATE OR REPLACE FUNCTION public.reset_trip_document_status()
@@ -62,7 +67,7 @@ DECLARE
     _new jsonb := COALESCE(NULLIF(to_jsonb(NEW)->'country_codes', 'null'::jsonb), '[]'::jsonb);
 BEGIN
     IF NOT (_old @> _new) THEN
-        DELETE FROM public.trip_document_status WHERE trip_id = NEW.id;
+        UPDATE public.trip_document_status SET all_done = false WHERE trip_id = NEW.id;
     END IF;
     RETURN NULL;
 END;
@@ -72,6 +77,25 @@ DROP TRIGGER IF EXISTS trg_reset_trip_document_status ON public.trips;
 CREATE TRIGGER trg_reset_trip_document_status
     AFTER UPDATE ON public.trips
     FOR EACH ROW EXECUTE FUNCTION public.reset_trip_document_status();
+
+CREATE OR REPLACE FUNCTION public.clear_document_status_for_new_passport()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+    DELETE FROM public.trip_document_status WHERE user_id = NEW.id;
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_clear_document_status_for_new_passport ON public.profiles;
+CREATE TRIGGER trg_clear_document_status_for_new_passport
+    AFTER UPDATE ON public.profiles
+    FOR EACH ROW
+    WHEN (OLD.nationality IS DISTINCT FROM NEW.nationality)
+    EXECUTE FUNCTION public.clear_document_status_for_new_passport();
 
 -- ============================================================
 -- 3. The reminders
@@ -145,7 +169,7 @@ BEGIN
           )
           AND NOT EXISTS (
               SELECT 1 FROM public.trip_document_status s
-              WHERE s.trip_id = t.id AND s.user_id = m.user_id
+              WHERE s.trip_id = t.id AND s.user_id = m.user_id AND s.all_done
           )
           -- Running the job twice in a day sends nothing new. The start date
           -- is part of the check so a trip that moves is reminded again.

@@ -1,39 +1,26 @@
 import Foundation
 
-// MARK: - Entry Requirement Service (Travel Buddy API v2)
+// MARK: - Entry Requirement Service
 
 enum EntryRequirementService {
 
-    private static let baseURL = "https://visa-requirement.p.rapidapi.com"
-
     // MARK: - API Calls
 
-    /// Fetch visa requirements for a single passport → destination pair.
-    static func checkVisa(passport: String, destination: String) async throws -> VisaCheckResponse {
-        let url = URL(string: "\(baseURL)/v2/visa/check")!
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.addValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.addValue(Secrets.rapidAPIKey, forHTTPHeaderField: "X-RapidAPI-Key")
-        request.addValue("visa-requirement.p.rapidapi.com", forHTTPHeaderField: "X-RapidAPI-Host")
-
-        let body: [String: String] = [
-            "passport": normalizeToAlpha2(passport),
-            "destination": normalizeToAlpha2(destination)
-        ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw EntryRequirementError.invalidResponse
+    /// Fetch visa requirements for a single passport → destination pair. The
+    /// `visa-check` Edge Function asks the Travel Buddy API, so its key stays
+    /// on the server.
+    static func checkVisa(passport: String, destination: String) async throws -> VisaCheckData {
+        let reply: VisaCheckReply = try await SupabaseManager.client.functions.invoke(
+            "visa-check",
+            options: .init(body: [
+                "passport": normalizeToAlpha2(passport),
+                "destination": normalizeToAlpha2(destination)
+            ])
+        )
+        guard reply.success, let data = reply.data else {
+            throw EntryRequirementError.lookupFailed(reply.error ?? "Couldn't check this country right now.")
         }
-        guard httpResponse.statusCode == 200 else {
-            throw EntryRequirementError.apiError(statusCode: httpResponse.statusCode)
-        }
-
-        let decoder = JSONDecoder()
-        return try decoder.decode(VisaCheckResponse.self, from: data)
+        return data
     }
 
     /// Fetch requirements for multiple destinations (sequential to respect rate limits).
@@ -51,8 +38,8 @@ enum EntryRequirementService {
                 let response = try await checkVisa(passport: passport, destination: dest)
                 results.append(EntryRequirementResult(
                     destinationCode: dest,
-                    destinationName: response.data.destination.name,
-                    response: response.data,
+                    destinationName: response.destination.name,
+                    response: response,
                     error: nil
                 ))
             } catch {
@@ -70,8 +57,8 @@ enum EntryRequirementService {
 
     // MARK: - Travel Documents
 
-    /// Whether this traveller has marked their documents sorted for the trip.
-    static func areDocumentsSorted(tripId: UUID, userId: UUID) async throws -> Bool {
+    /// What this traveller has ticked off for the trip, or nil if nothing yet.
+    static func documentStatus(tripId: UUID, userId: UUID) async throws -> TripDocumentStatus? {
         let rows: [TripDocumentStatus] = try await SupabaseManager.client
             .from("trip_document_status")
             .select()
@@ -79,27 +66,14 @@ enum EntryRequirementService {
             .eq("user_id", value: userId)
             .execute()
             .value
-        return !rows.isEmpty
+        return rows.first
     }
 
-    static func setDocumentsSorted(_ sorted: Bool, tripId: UUID, userId: UUID) async throws {
-        if sorted {
-            try await SupabaseManager.client
-                .from("trip_document_status")
-                .upsert(
-                    TripDocumentStatus(tripId: tripId, userId: userId),
-                    onConflict: "trip_id,user_id",
-                    ignoreDuplicates: true
-                )
-                .execute()
-        } else {
-            try await SupabaseManager.client
-                .from("trip_document_status")
-                .delete()
-                .eq("trip_id", value: tripId)
-                .eq("user_id", value: userId)
-                .execute()
-        }
+    static func saveDocumentStatus(_ status: TripDocumentStatus) async throws {
+        try await SupabaseManager.client
+            .from("trip_document_status")
+            .upsert(status, onConflict: "trip_id,user_id")
+            .execute()
     }
 
     // MARK: - Country Helpers
@@ -145,15 +119,11 @@ enum EntryRequirementService {
 // MARK: - Errors
 
 enum EntryRequirementError: LocalizedError, Sendable {
-    case invalidResponse
-    case apiError(statusCode: Int)
+    case lookupFailed(String)
 
     var errorDescription: String? {
         switch self {
-        case .invalidResponse:
-            "Invalid response from visa requirements service."
-        case .apiError(let code):
-            "Visa API error (status \(code)). Please try again later."
+        case .lookupFailed(let message): message
         }
     }
 }

@@ -344,6 +344,18 @@ struct NotificationModelTests {
         #expect(DeepLinkRouter.destination(from: alert(kind: "trip_updated")) == .tripDetail(id: tripId))
     }
 
+    @Test("Tapping a push opens what it's about, even one sent without a type")
+    func pushTapRouting() {
+        let id = UUID()
+        func tap(_ payload: [AnyHashable: Any]) -> DeepLinkRouter.Destination? {
+            DeepLinkRouter.destination(fromPush: payload)
+        }
+        #expect(tap(["trip_id": id.uuidString, "expense_id": UUID().uuidString]) == .tripDetail(id: id))
+        #expect(tap(["trip_id": id.uuidString, "kind": "travel_documents"]) == .tripEntryRequirements(id: id))
+        #expect(tap(["follower_id": id.uuidString]) == .userProfile(id: id))
+        #expect(tap(["aps": ["badge": 1]]) == nil)
+    }
+
     // MARK: - DeviceTokenPayload
 
     @Test("DeviceTokenPayload encodes with snake_case keys")

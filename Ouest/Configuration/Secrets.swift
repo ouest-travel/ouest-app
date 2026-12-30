@@ -44,16 +44,6 @@ enum Secrets {
         return key
     }
 
-    /// RapidAPI key for Travel Buddy Visa Requirements API.
-    static var rapidAPIKey: String {
-        guard let key = appBundle.infoDictionary?["RAPIDAPI_KEY"] as? String,
-              !key.isEmpty,
-              !key.hasPrefix("$(") else {
-            fatalError("RAPIDAPI_KEY not configured. Set it in your .xcconfig file.")
-        }
-        return key
-    }
-
     #if DEBUG
     /// Dev sign-in account — DEBUG builds only. Set DEV_SIGNIN_EMAIL and
     /// DEV_SIGNIN_PASSWORD in Debug.xcconfig (never committed). Returns nil

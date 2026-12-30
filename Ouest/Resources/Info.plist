@@ -43,8 +43,6 @@
 	<string>$(META_APP_ID)</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Ouest uses your photo library to set profile pictures, trip covers, and travel photos.</string>
-	<key>RAPIDAPI_KEY</key>
-	<string>$(RAPIDAPI_KEY)</string>
 	<key>SUPABASE_ANON_KEY</key>
 	<string>$(SUPABASE_ANON_KEY)</string>
 	<key>SUPABASE_URL</key>

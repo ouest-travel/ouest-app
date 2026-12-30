@@ -32,14 +32,7 @@ struct EntryRequirementsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .ouestToast($viewModel.toast)
         .task {
-            guard isMember, let userId = authViewModel.currentUser?.id else { return }
-            await viewModel.loadDocumentStatus(tripId: trip.id, userId: userId)
-        }
-        .task {
-            await viewModel.loadRequirements(
-                for: trip,
-                userNationality: authViewModel.currentUser?.nationality
-            )
+            await load()
             withAnimation(OuestTheme.Anim.smooth) {
                 contentAppeared = true
             }
@@ -48,14 +41,21 @@ struct EntryRequirementsView: View {
             EditProfileView()
                 .environment(authViewModel)
                 .onDisappear {
-                    Task {
-                        await viewModel.loadRequirements(
-                            for: trip,
-                            userNationality: authViewModel.currentUser?.nationality
-                        )
-                    }
+                    Task { await load() }
                 }
         }
+    }
+
+    private func load() async {
+        async let requirements: Void = viewModel.loadRequirements(
+            for: trip,
+            userNationality: authViewModel.currentUser?.nationality
+        )
+        if isMember, let userId = authViewModel.currentUser?.id {
+            await viewModel.loadDocumentStatus(tripId: trip.id, userId: userId)
+        }
+        await requirements
+        await viewModel.refreshCompletion()
     }
 
     // MARK: - Loading
@@ -79,18 +79,20 @@ struct EntryRequirementsView: View {
                     .fadeSlideIn(isVisible: contentAppeared, delay: 0)
             }
 
-            if isMember, let userId = authViewModel.currentUser?.id,
-               let sorted = viewModel.documentsSorted {
+            if viewModel.staysHome {
+                Text("This trip stays in your passport country, so there are no entry requirements to sort.")
+                    .font(OuestTheme.Typography.body)
+                    .foregroundStyle(OuestTheme.Colors.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let status = viewModel.documentStatus {
                 TravelDocumentsCard(
-                    isSorted: sorted,
+                    documents: viewModel.documents,
+                    done: Set(status.done),
                     remindsBeforeTrip: trip.hasDocumentReminders(
                         nationality: authViewModel.currentUser?.nationality
-                    ),
-                    isSaving: viewModel.isSavingDocuments
-                ) { newValue in
-                    Task {
-                        await viewModel.setDocumentsSorted(newValue, tripId: trip.id, userId: userId)
-                    }
+                    )
+                ) { document in
+                    Task { await viewModel.toggle(document) }
                 }
                 .fadeSlideIn(isVisible: contentAppeared, delay: 0.04)
             }
@@ -104,6 +106,14 @@ struct EntryRequirementsView: View {
                     errorCard(result)
                         .fadeSlideIn(isVisible: contentAppeared, delay: Double(index + 1) * 0.08)
                 }
+            }
+
+            // The data provider's terms ask for this wherever its answers show.
+            if !viewModel.results.isEmpty {
+                Text("Unofficial information. Rules change, so confirm with the destination's embassy or official website before you travel.")
+                    .font(OuestTheme.Typography.caption)
+                    .foregroundStyle(OuestTheme.Colors.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -165,7 +175,7 @@ struct EntryRequirementsView: View {
             }
 
             // Mandatory registration
-            if let registration = data.mandatoryRegistration {
+            ForEach(data.registrations, id: \.name) { registration in
                 registrationBanner(registration)
             }
 
@@ -346,12 +356,7 @@ struct EntryRequirementsView: View {
             }
 
             Button {
-                Task {
-                    await viewModel.loadRequirements(
-                        for: trip,
-                        userNationality: authViewModel.currentUser?.nationality
-                    )
-                }
+                Task { await load() }
             } label: {
                 Label("Retry", systemImage: "arrow.clockwise")
                     .font(.subheadline)
@@ -429,74 +434,90 @@ struct EntryRequirementsView: View {
 
 // MARK: - Travel Documents Card
 
-/// Where a traveller says their documents are ready, which ends the reminders.
+/// The traveller's own checklist. Ticking everything ends the reminders.
 struct TravelDocumentsCard: View {
-    let isSorted: Bool
+    let documents: [TravelDocument]
+    let done: Set<String>
     let remindsBeforeTrip: Bool
-    let isSaving: Bool
-    let onChange: (Bool) -> Void
+    let onToggle: (TravelDocument) -> Void
+
+    private var isAllDone: Bool { documents.allSatisfy { done.contains($0.id) } }
 
     var body: some View {
         OuestCard {
-            VStack(alignment: .leading, spacing: OuestTheme.Spacing.md) {
-                HStack(alignment: .top, spacing: OuestTheme.Spacing.md) {
-                    Image(systemName: isSorted ? "checkmark.circle.fill" : "person.text.rectangle")
-                        .font(OuestTheme.Icon.control)
-                        .foregroundStyle(isSorted ? OuestTheme.Colors.successFill : OuestTheme.Colors.brandInk)
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: OuestTheme.Spacing.xxs) {
-                        Text(isSorted ? "Your documents are sorted" : "Get your documents ready")
-                            .font(OuestTheme.Typography.cardTitle)
-                            .foregroundStyle(OuestTheme.Colors.textPrimary)
-                        Text(message)
-                            .font(OuestTheme.Typography.caption)
-                            .foregroundStyle(OuestTheme.Colors.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: OuestTheme.Spacing.sm) {
+                VStack(alignment: .leading, spacing: OuestTheme.Spacing.xxs) {
+                    Text(isAllDone ? "Your documents are sorted" : "Get your documents ready")
+                        .font(OuestTheme.Typography.cardTitle)
+                        .foregroundStyle(OuestTheme.Colors.textPrimary)
+                    Text(message)
+                        .font(OuestTheme.Typography.caption)
+                        .foregroundStyle(OuestTheme.Colors.textSecondary)
                 }
                 .accessibilityElement(children: .combine)
 
-                OuestButton(
-                    title: isSorted ? "Mark as not sorted" : "Mark as sorted",
-                    style: isSorted ? .secondary : .primary,
-                    isLoading: isSaving
-                ) {
-                    onChange(!isSorted)
+                ForEach(documents) { document in
+                    row(document, isDone: done.contains(document.id))
                 }
             }
         }
-        .animation(OuestTheme.Anim.quick, value: isSorted)
+        .animation(OuestTheme.Anim.quick, value: done)
+    }
+
+    private func row(_ document: TravelDocument, isDone: Bool) -> some View {
+        Button { onToggle(document) } label: {
+            HStack(spacing: OuestTheme.Spacing.md) {
+                Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
+                    .font(OuestTheme.Icon.control)
+                    .foregroundStyle(isDone ? OuestTheme.Colors.successFill : OuestTheme.Colors.textTertiary)
+                    .contentTransition(.symbolEffect(.replace))
+
+                VStack(alignment: .leading, spacing: OuestTheme.Spacing.xxs) {
+                    Text(document.title)
+                        .font(OuestTheme.Typography.body)
+                        .foregroundStyle(OuestTheme.Colors.textPrimary)
+                    if let detail = document.detail {
+                        Text(detail)
+                            .font(OuestTheme.Typography.caption)
+                            .foregroundStyle(OuestTheme.Colors.textSecondary)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isDone ? [.isButton, .isSelected] : .isButton)
     }
 
     private var message: String {
-        if isSorted {
+        if isAllDone {
             return remindsBeforeTrip
                 ? "We won't remind you about them again for this trip."
-                : "Passport, visas and registrations are ready for this trip."
+                : "Everything on the list is ready for this trip."
         }
-        let ask = "Mark them as sorted once your passport, visas and registrations are ready."
-        return remindsBeforeTrip ? ask + " We'll remind you as the trip gets closer." : ask
+        return remindsBeforeTrip
+            ? "Tick each one off when it's ready. We'll remind you as the trip gets closer."
+            : "Tick each one off when it's ready."
     }
 }
+
+private let previewDocuments = [
+    TravelDocument(id: "passport", title: "Passport valid for long enough", detail: "Vietnam: 6 months\nThailand: 6 months"),
+    TravelDocument(id: "visa:VN", title: "Vietnam: eVisa", detail: nil),
+    TravelDocument(id: "registration:TH:TDAC", title: "Thailand: TDAC", detail: "Register before you travel"),
+]
 
 #Preview("Travel documents") {
     VStack(spacing: OuestTheme.Layout.stackGap) {
-        TravelDocumentsCard(isSorted: false, remindsBeforeTrip: true, isSaving: false) { _ in }
-        TravelDocumentsCard(isSorted: true, remindsBeforeTrip: true, isSaving: false) { _ in }
+        TravelDocumentsCard(documents: previewDocuments, done: ["passport"], remindsBeforeTrip: true) { _ in }
+        TravelDocumentsCard(documents: previewDocuments, done: Set(previewDocuments.map(\.id)), remindsBeforeTrip: true) { _ in }
     }
     .padding(OuestTheme.Layout.pageGutter)
     .background(OuestTheme.Colors.background)
-}
-
-#Preview("Travel documents, dark") {
-    VStack(spacing: OuestTheme.Layout.stackGap) {
-        TravelDocumentsCard(isSorted: false, remindsBeforeTrip: true, isSaving: false) { _ in }
-        TravelDocumentsCard(isSorted: true, remindsBeforeTrip: true, isSaving: false) { _ in }
-    }
-    .padding(OuestTheme.Layout.pageGutter)
-    .background(OuestTheme.Colors.background)
-    .preferredColorScheme(.dark)
 }
 
 #Preview {
