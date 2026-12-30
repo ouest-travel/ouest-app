@@ -143,15 +143,15 @@ struct TripDocumentStatus: Codable, Equatable, Sendable {
     let userId: UUID
     /// `TravelDocument` ids.
     var done: [String] = []
-    /// Ends the reminders. Saved because the database doesn't know visa rules,
+    /// What reminders say is left to sort. Empty ends them, nil means the list
+    /// needs checking again. Saved because the database doesn't know visa rules,
     /// so it can't tell which documents this trip needs.
-    var allDone = false
+    var remaining: [String]?
 
     enum CodingKeys: String, CodingKey {
         case tripId = "trip_id"
         case userId = "user_id"
-        case done
-        case allDone = "all_done"
+        case done, remaining
     }
 }
 
@@ -160,6 +160,8 @@ struct TravelDocument: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
     let detail: String?
+    /// How a reminder names it, as in "Still to sort: Vietnam eVisa".
+    let reminderName: String
 
     /// The passport, then whatever each country asks for. A country that
     /// couldn't be looked up stays on the list, so a failed lookup never
@@ -174,7 +176,8 @@ struct TravelDocument: Identifiable, Equatable, Sendable {
             title: "Passport valid for long enough",
             detail: validity.isEmpty
                 ? "Many countries want months left on it after you arrive."
-                : validity.joined(separator: "\n")
+                : validity.joined(separator: "\n"),
+            reminderName: "passport check"
         )
 
         return [passport] + results.flatMap { result -> [TravelDocument] in
@@ -183,24 +186,29 @@ struct TravelDocument: Identifiable, Equatable, Sendable {
                 return [TravelDocument(
                     id: "visa:\(code)",
                     title: "\(result.destinationName): check if you need a visa",
-                    detail: nil
+                    detail: nil,
+                    reminderName: "\(result.destinationName) visa check"
                 )]
             }
             var items: [TravelDocument] = []
             // The colour is the status. Green means no visa is needed.
             if let rule = data.visaRules.primaryRule, VisaColor(apiColor: rule.color) != .green {
+                // Red rules are named "Visa required" and the like.
+                let isRequired = VisaColor(apiColor: rule.color) == .red
                 let names = [rule.name, data.visaRules.secondaryRule?.name].compactMap { $0 }
                 items.append(TravelDocument(
                     id: "visa:\(code)",
                     title: "\(result.destinationName): \(names.joined(separator: " or "))",
-                    detail: nil
+                    detail: nil,
+                    reminderName: "\(result.destinationName) \(isRequired ? "visa" : rule.name)"
                 ))
             }
             return items + data.registrations.map {
                 TravelDocument(
                     id: "registration:\(code):\($0.name)",
                     title: "\(result.destinationName): \($0.name)",
-                    detail: "Register before you travel"
+                    detail: "Register before you travel",
+                    reminderName: "\(result.destinationName) \($0.name)"
                 )
             }
         }

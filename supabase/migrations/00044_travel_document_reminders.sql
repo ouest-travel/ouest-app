@@ -26,8 +26,10 @@ CREATE TABLE IF NOT EXISTS public.trip_document_status (
     user_id     uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
     -- Item ids made by the app: passport, visa:VN, registration:TH:TDAC
     done        text[] NOT NULL DEFAULT '{}' CHECK (cardinality(done) <= 200),
-    -- Written by the app, which knows what the trip needs. Ends the reminders.
-    all_done    boolean NOT NULL DEFAULT false,
+    -- What reminders say is left, like "Vietnam eVisa". Written by the app, which
+    -- knows what the trip needs. Empty ends the reminders. NULL means the trip
+    -- changed and the list needs checking again.
+    remaining   text[] CHECK (cardinality(remaining) <= 200),
     PRIMARY KEY (trip_id, user_id)
 );
 
@@ -67,7 +69,7 @@ DECLARE
     _new jsonb := COALESCE(NULLIF(to_jsonb(NEW)->'country_codes', 'null'::jsonb), '[]'::jsonb);
 BEGIN
     IF NOT (_old @> _new) THEN
-        UPDATE public.trip_document_status SET all_done = false WHERE trip_id = NEW.id;
+        UPDATE public.trip_document_status SET remaining = NULL WHERE trip_id = NEW.id;
     END IF;
     RETURN NULL;
 END;
@@ -153,7 +155,9 @@ DECLARE
 BEGIN
     FOR _row IN
         SELECT t.id AS trip_id, t.title, t.start_date, m.user_id,
-               t.start_date - _today AS days_before
+               t.start_date - _today AS days_before,
+               (SELECT s.remaining FROM public.trip_document_status s
+                WHERE s.trip_id = t.id AND s.user_id = m.user_id) AS remaining
         FROM public.trips t
         JOIN public.trip_members m ON m.trip_id = t.id
         JOIN public.profiles p ON p.id = m.user_id
@@ -169,7 +173,7 @@ BEGIN
           )
           AND NOT EXISTS (
               SELECT 1 FROM public.trip_document_status s
-              WHERE s.trip_id = t.id AND s.user_id = m.user_id AND s.all_done
+              WHERE s.trip_id = t.id AND s.user_id = m.user_id AND s.remaining = '{}'
           )
           -- Running the job twice in a day sends nothing new. The start date
           -- is part of the check so a trip that moves is reminded again.
@@ -201,6 +205,14 @@ BEGIN
                        ELSE 'in ' || _row.days_before || ' days'
                    END
                 || CASE
+                       -- The first two, so the push isn't cut short.
+                       WHEN _row.remaining IS NOT NULL
+                           THEN '. Still to sort: ' || left(array_to_string(_row.remaining[1:2], ', '), 100)
+                               || CASE WHEN cardinality(_row.remaining) > 2
+                                       THEN ' and ' || cardinality(_row.remaining) - 2 || ' more.'
+                                       ELSE '.'
+                                  END
+                               || CASE WHEN _row.days_before >= 14 THEN ' Some can take weeks.' ELSE '' END
                        WHEN _row.days_before >= 14
                            THEN '. Visas can take weeks, so check what you need now.'
                        ELSE '. Check your passport, visas and entry requirements.'

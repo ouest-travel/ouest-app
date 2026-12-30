@@ -298,6 +298,15 @@ struct EntryRequirementModelTests {
         #expect(items.map(\.id) == ["passport", "visa:VN", "registration:TH:TDAC", "registration:TH:Health form"])
         #expect(items[0].detail == "Vietnam: 6 months")
         #expect(items[1].title == "Vietnam: eVisa")
+        #expect(items.map(\.reminderName) == [
+            "passport check", "Vietnam eVisa", "Thailand TDAC", "Thailand Health form",
+        ])
+    }
+
+    @Test("A reminder says \"India visa\", not \"India Visa required\"")
+    func reminderNameForRequiredVisa() {
+        let items = TravelDocument.checklist(for: [result("IN", "India", rule: "Visa required", color: "red")])
+        #expect(items.last?.reminderName == "India visa")
     }
 
     @Test("A country that couldn't be checked stays on the list")

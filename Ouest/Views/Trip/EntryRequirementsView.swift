@@ -55,7 +55,7 @@ struct EntryRequirementsView: View {
             await viewModel.loadDocumentStatus(tripId: trip.id, userId: userId)
         }
         await requirements
-        await viewModel.refreshCompletion()
+        await viewModel.refreshRemaining()
     }
 
     // MARK: - Loading
@@ -506,9 +506,9 @@ struct TravelDocumentsCard: View {
 }
 
 private let previewDocuments = [
-    TravelDocument(id: "passport", title: "Passport valid for long enough", detail: "Vietnam: 6 months\nThailand: 6 months"),
-    TravelDocument(id: "visa:VN", title: "Vietnam: eVisa", detail: nil),
-    TravelDocument(id: "registration:TH:TDAC", title: "Thailand: TDAC", detail: "Register before you travel"),
+    TravelDocument(id: "passport", title: "Passport valid for long enough", detail: "Vietnam: 6 months\nThailand: 6 months", reminderName: "passport check"),
+    TravelDocument(id: "visa:VN", title: "Vietnam: eVisa", detail: nil, reminderName: "Vietnam eVisa"),
+    TravelDocument(id: "registration:TH:TDAC", title: "Thailand: TDAC", detail: "Register before you travel", reminderName: "Thailand TDAC"),
 ]
 
 #Preview("Travel documents") {

@@ -11,6 +11,8 @@
 - **Explore as a feed you can post to.** People type posts, not only browse shared trips.
   User posts need report and block on every one (App Store rule); start from
   `ModerationService`. Invite links must never appear in public posts.
+- **Entry requirements without internet (premium).** The checklist and visa answers for a
+  trip still open on landing or at check-in with no connection.
 - Profile default currency for totals when a trip has no budget.
 - Live updates for the packing list.
 - Instagram Story sticker: needs a Meta app ID in both xcconfigs (`META_APP_ID`).

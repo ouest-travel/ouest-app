@@ -76,23 +76,23 @@ final class EntryRequirementsViewModel {
         } else {
             status.done.append(document.id)
         }
-        status.allDone = isComplete(status)
+        status.remaining = remaining(in: status)
         documentStatus = status
-        status.allDone ? HapticFeedback.success() : HapticFeedback.selection()
+        status.remaining == [] ? HapticFeedback.success() : HapticFeedback.selection()
         await saveDocuments()
     }
 
     /// What a country asks for can change after the last tick. Puts the saved
     /// answer right, but only when every country could be looked up.
-    func refreshCompletion() async {
+    func refreshRemaining() async {
         guard var status = savedStatus, !results.isEmpty, results.allSatisfy(\.isSuccess) else { return }
-        status.allDone = isComplete(status)
+        status.remaining = remaining(in: status)
         documentStatus = status
         await saveDocuments()
     }
 
-    private func isComplete(_ status: TripDocumentStatus) -> Bool {
-        documents.allSatisfy { status.done.contains($0.id) }
+    private func remaining(in status: TripDocumentStatus) -> [String] {
+        documents.filter { !status.done.contains($0.id) }.map(\.reminderName)
     }
 
     /// Ticks show straight away. Any made during a save go out in the next
