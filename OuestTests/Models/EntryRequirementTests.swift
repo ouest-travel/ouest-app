@@ -213,6 +213,20 @@ struct EntryRequirementModelTests {
         }
     }
 
+    @Test("Country picker offers countries, not continents or groupings")
+    func allCountriesExcludesRegions() {
+        let codes = Set(EntryRequirementService.allCountries().map(\.code))
+
+        // These have no flag, or can't be a destination with entry rules.
+        for code in ["001", "002", "150", "419", "EU", "EZ", "UN", "QO"] {
+            #expect(!codes.contains(code), "\(code) isn't a country")
+        }
+        // Real destinations stay, including territories with their own flag.
+        for code in ["NG", "FR", "US", "HK", "PR", "XK"] {
+            #expect(codes.contains(code), "\(code) should be offered")
+        }
+    }
+
     // MARK: - Error Types
 
     @Test("EntryRequirementError descriptions")

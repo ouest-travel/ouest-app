@@ -190,8 +190,7 @@ struct JoinTripView: View {
     }
 
     private func gradientPlaceholder(_ destination: String) -> some View {
-        let hash = abs(destination.hashValue)
-        let colors = OuestTheme.Colors.tripGradients[hash % OuestTheme.Colors.tripGradients.count]
+        let colors = OuestTheme.Colors.tripGradient(for: destination)
 
         return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
             .overlay {

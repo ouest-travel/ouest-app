@@ -117,6 +117,7 @@
 		A1B2C3D400000000000000A0 /* MeshGradientHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000000A1 /* MeshGradientHeader.swift */; };
 		A1B2C3D400000000000000A2 /* MeshGradientHeader.metal in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000000A3 /* MeshGradientHeader.metal */; };
 		A1B2C3D400000000000000A4 /* MeshHeaderMotionPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000000A5 /* MeshHeaderMotionPolicyTests.swift */; };
+		A1B2C3D4000000000000F1A4 /* TripGradientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000F1A5 /* TripGradientTests.swift */; };
 		A3BFEA4E38CFEF42A31C430A /* TripInviteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B659CCBE58BC10DB726B40F1 /* TripInviteTests.swift */; };
 		A594008FCA85A5927A34AD97 /* TripsViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54F43E21F21F3EC55CB64D48 /* TripsViewModelTests.swift */; };
 		AB905DA25B43915F4D495983 /* Profile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FD3B364293BB2ABF0739899 /* Profile.swift */; };
@@ -334,6 +335,7 @@
 		A1B2C3D400000000000000A1 /* MeshGradientHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshGradientHeader.swift; sourceTree = "<group>"; };
 		A1B2C3D400000000000000A3 /* MeshGradientHeader.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = MeshGradientHeader.metal; sourceTree = "<group>"; };
 		A1B2C3D400000000000000A5 /* MeshHeaderMotionPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshHeaderMotionPolicyTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4000000000000F1A5 /* TripGradientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripGradientTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B5C /* ItineraryCalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItineraryCalendarView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6A7B8C9D0E1F2 /* Fraunces.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Fraunces.ttf; sourceTree = "<group>"; };
 		A2076A15544CFB733C0C1862 /* NotificationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationsView.swift; sourceTree = "<group>"; };
@@ -844,6 +846,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D400000000000000A5 /* MeshHeaderMotionPolicyTests.swift */,
+				A1B2C3D4000000000000F1A5 /* TripGradientTests.swift */,
 			);
 			path = Utilities;
 			sourceTree = "<group>";
@@ -1257,6 +1260,7 @@
 				A3BFEA4E38CFEF42A31C430A /* TripInviteTests.swift in Sources */,
 				C5F93E8550A03FFBD133EA07 /* TripModelTests.swift in Sources */,
 				A1B2C3D400000000000000A4 /* MeshHeaderMotionPolicyTests.swift in Sources */,
+				A1B2C3D4000000000000F1A4 /* TripGradientTests.swift in Sources */,
 				A594008FCA85A5927A34AD97 /* TripsViewModelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

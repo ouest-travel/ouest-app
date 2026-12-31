@@ -81,7 +81,7 @@ text. Blue text in `brandFill` fails contrast in dark mode.
 - `decorGradient` (blue → sky) for decorative hero areas.
 - `inkGradient` (blue → indigo; light blues in dark mode) for gradient text.
 - `tripGradients[0...7]` are destination card backdrops. Each dark variant
-  is one step deeper. Pick by stable index, never at random per render.
+  is one step deeper. Pick with `Colors.tripGradient(for: destination)`.
 - `MeshGradientHeader(style: .mesh | .grain)` is the animated hero backdrop
   (profile card). A Metal shader blending the decor/ink stops, so it adapts
   to dark mode. Capped at 30fps and frozen at t = 0 under Reduce Motion,

@@ -128,8 +128,16 @@ struct HomeView: View {
                 Button("Delete", role: .destructive) {
                     if let trip = tripToDelete {
                         Task {
-                            HapticFeedback.success()
-                            _ = await viewModel.deleteTrip(trip)
+                            if await viewModel.deleteTrip(trip) {
+                                HapticFeedback.success()
+                            } else {
+                                HapticFeedback.error()
+                                toast = .failure(
+                                    viewModel.failure == .noPermission
+                                        ? "Only the trip's owner can delete it."
+                                        : "Couldn't delete this trip. Try again in a moment."
+                                )
+                            }
                         }
                     }
                     tripToDelete = nil

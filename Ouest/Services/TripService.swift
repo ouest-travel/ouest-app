@@ -85,11 +85,18 @@ enum TripService {
 
     /// Delete a trip (owner only)
     static func deleteTrip(id: UUID) async throws {
-        try await SupabaseManager.client
+        struct DeletedRow: Decodable { let id: UUID }
+
+        // Row-level security skips a trip you don't own instead of raising an
+        // error, so ask for the deleted row to know it really went.
+        let deleted: [DeletedRow] = try await SupabaseManager.client
             .from("trips")
             .delete()
             .eq("id", value: id)
+            .select("id")
             .execute()
+            .value
+        guard !deleted.isEmpty else { throw TripServiceError.notDeleted }
     }
 
     // MARK: - Trip Members
@@ -335,10 +342,13 @@ private struct TripMemberID: Codable {
 
 enum TripServiceError: LocalizedError {
     case destinationCoverFailed(String)
+    /// Nothing was deleted: the person isn't the trip's owner.
+    case notDeleted
 
     var errorDescription: String? {
         switch self {
         case .destinationCoverFailed(let message): return message
+        case .notDeleted: return "You don't have permission to delete this trip."
         }
     }
 }

@@ -17,6 +17,7 @@ struct TripDetailView: View {
     @State private var showShareSheet = false
     @State private var showDeleteConfirmation = false
     @State private var contentAppeared = false
+    @State private var toast: OuestToast?
 
     var body: some View {
         Group {
@@ -38,11 +39,23 @@ struct TripDetailView: View {
             UserProfileView(userId: dest.userId)
         }
         .zoomDestination(id: zoomSourceId, in: zoomNamespace)
+        .ouestToast($toast)
         .task {
             await viewModel.loadTrip(id: tripId)
             withAnimation(OuestTheme.Anim.smooth) {
                 contentAppeared = true
             }
+        }
+    }
+
+    private func deleteTrip() async {
+        do {
+            try await TripService.deleteTrip(id: tripId)
+            HapticFeedback.success()
+            dismiss()
+        } catch {
+            HapticFeedback.error()
+            toast = .failure("Couldn't delete this trip. Try again in a moment.")
         }
     }
 
@@ -177,10 +190,7 @@ struct TripDetailView: View {
         .alert("Delete Trip", isPresented: $showDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
-                Task {
-                    try await TripService.deleteTrip(id: tripId)
-                    dismiss()
-                }
+                Task { await deleteTrip() }
             }
         } message: {
             Text("This will permanently delete \"\(trip.title)\" and all its data. This cannot be undone.")
@@ -268,8 +278,7 @@ struct TripDetailView: View {
     }
 
     private func gradientPlaceholder(_ trip: Trip) -> some View {
-        let hash = abs(trip.destination.hashValue)
-        let colors = OuestTheme.Colors.tripGradients[hash % OuestTheme.Colors.tripGradients.count]
+        let colors = OuestTheme.Colors.tripGradient(for: trip.destination)
 
         return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
             .overlay {

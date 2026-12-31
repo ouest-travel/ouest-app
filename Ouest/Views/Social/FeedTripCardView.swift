@@ -136,8 +136,7 @@ struct FeedTripCardView: View {
     }
 
     private var placeholderGradient: some View {
-        let hash = abs(feedTrip.trip.destination.hashValue)
-        let colors = OuestTheme.Colors.tripGradients[hash % OuestTheme.Colors.tripGradients.count]
+        let colors = OuestTheme.Colors.tripGradient(for: feedTrip.trip.destination)
         return ZStack {
             LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
             Image(systemName: "airplane")

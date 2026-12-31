@@ -74,6 +74,23 @@ enum OuestTheme {
         static let tripGradients: [[Color]] = (0..<8).map { i in
             [Color("TripGradient\(i)Start"), Color("TripGradient\(i)End")]
         }
+
+        /// The gradient behind a trip that has no cover photo. The same
+        /// destination gets the same colours on every screen and every launch.
+        static func tripGradient(for destination: String) -> [Color] {
+            tripGradients[tripGradientIndex(for: destination)]
+        }
+
+        /// 64-bit FNV-1a over the UTF-8 bytes. Not `String.hashValue`, which
+        /// Swift seeds per process, so covers changed colour on each cold start.
+        static func tripGradientIndex(for destination: String) -> Int {
+            var hash: UInt64 = 0xcbf29ce484222325
+            for byte in destination.utf8 {
+                hash ^= UInt64(byte)
+                hash &*= 0x100000001b3
+            }
+            return Int(hash % UInt64(tripGradients.count))
+        }
     }
 
     // MARK: - Status styles

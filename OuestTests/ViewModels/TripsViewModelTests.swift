@@ -15,6 +15,13 @@ struct TripsViewModelTests {
         #expect(vm.failureDetail == nil)
     }
 
+    /// Home picks its message from this: someone who isn't the owner should
+    /// hear why the trip is still there, not "try again".
+    @Test("A trip that wasn't deleted reads as a permission problem")
+    func notDeletedIsNoPermission() {
+        #expect(OuestError(TripServiceError.notDeleted) == .noPermission)
+    }
+
     @Test("Filtered trip arrays work correctly")
     @MainActor
     func filteredTrips() {

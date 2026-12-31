@@ -200,7 +200,7 @@ struct TripCardView: View {
     private var placeholderGradient: some View {
         ZStack {
             LinearGradient(
-                colors: destinationColors,
+                colors: OuestTheme.Colors.tripGradient(for: trip.destination),
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -208,28 +208,6 @@ struct TripCardView: View {
                 .font(.title2)
                 .foregroundStyle(.white.opacity(0.4))
         }
-    }
-
-    /// Generate a consistent gradient based on the destination name.
-    ///
-    /// Uses FNV-1a over the destination's UTF-8 bytes so the mapping is stable
-    /// across process launches. `String.hashValue` is seeded per process on
-    /// Swift, which meant a cover-less trip would change gradient every cold
-    /// start — jarring, and one of the bugs called out in the design brief.
-    private var destinationColors: [Color] {
-        let bucket = Self.fnv1a(trip.destination) % UInt64(OuestTheme.Colors.tripGradients.count)
-        return OuestTheme.Colors.tripGradients[Int(bucket)]
-    }
-
-    /// 64-bit FNV-1a — stable, tiny, no dependencies. We only need a well-
-    /// distributed bucket assignment, not a cryptographic hash.
-    private static func fnv1a(_ string: String) -> UInt64 {
-        var hash: UInt64 = 0xcbf29ce484222325
-        for byte in string.utf8 {
-            hash ^= UInt64(byte)
-            hash &*= 0x100000001b3
-        }
-        return hash
     }
 
     private var statusBadge: some View {

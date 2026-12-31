@@ -95,9 +95,16 @@ enum EntryRequirementService {
         }.joined()
     }
 
+    /// Two-letter groupings in `isoRegions` that aren't places you can visit:
+    /// European Union, Eurozone, United Nations and Outlying Oceania.
+    private static let groupingCodes: Set<String> = ["EU", "EZ", "UN", "QO"]
+
     /// Sorted list of all countries for the country picker.
     static func allCountries() -> [(code: String, name: String)] {
         Locale.Region.isoRegions
+            // Continents and other areas have numeric codes ("002" is Africa),
+            // which have no flag and no visa rules.
+            .filter { $0.identifier.count == 2 && !groupingCodes.contains($0.identifier) }
             .map { region in
                 let code = region.identifier
                 let name = Locale.current.localizedString(forRegionCode: code) ?? code
