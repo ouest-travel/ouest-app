@@ -291,7 +291,7 @@ struct ExpensesViewModelTests {
         settle(vm.splitIds(for: settlement), in: vm)
 
         #expect(vm.settlements.isEmpty)
-        #expect(vm.memberBalances.allSatisfy(\.isSettled))
+        #expect(vm.memberBalances.allSatisfy { $0.isSettled })
 
         let group = try #require(vm.settledGroups.first)
         #expect(vm.settledGroups.count == 1)
@@ -320,7 +320,7 @@ struct ExpensesViewModelTests {
         }
 
         #expect(vm.settlements.isEmpty)
-        #expect(vm.memberBalances.allSatisfy(\.isSettled))
+        #expect(vm.memberBalances.allSatisfy { $0.isSettled })
     }
 
     @Test("A Full Amount expense is the payer's own cost")
