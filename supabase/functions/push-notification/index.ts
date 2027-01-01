@@ -1,7 +1,13 @@
 // Push Notification Edge Function
 // Receives notification data, queries device tokens, and sends APNs pushes.
 //
+// Called only by the send_push_for_notification() database trigger, which
+// proves itself with a shared secret in the x-push-secret header. Platform JWT
+// verification is off for this function (see supabase/config.toml), because the
+// new sb_secret_ keys aren't JWTs and the legacy ones are being retired.
+//
 // Required Supabase secrets:
+//   PUSH_TRIGGER_SECRET — same value as push_trigger_secret in the database vault
 //   APNS_KEY_ID       — Key ID from Apple Developer Portal
 //   APNS_TEAM_ID      — Team ID from Apple Developer Portal
 //   APNS_PRIVATE_KEY  — Base64-encoded .p8 key contents
@@ -126,6 +132,20 @@ async function sendApnsPush(
   }
 }
 
+// ─── Caller check ────────────────────────────────────────────────────
+
+/** Compares SHA-256 digests without an early exit, so timing reveals nothing. */
+async function sameSecret(a: string, b: string): Promise<boolean> {
+  const digest = async (value: string) =>
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
+    );
+  const [x, y] = await Promise.all([digest(a), digest(b)]);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
 // ─── Main handler ────────────────────────────────────────────────────
 
 Deno.serve(async (req: Request) => {
@@ -137,11 +157,12 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // Validate authorization (must use service_role key)
-  const authHeader = req.headers.get("Authorization");
-  if (!authHeader) {
-    return new Response(JSON.stringify({ error: "Missing authorization" }), {
-      status: 401,
+  // Only the database trigger may send pushes. Fails closed when unset.
+  const secret = Deno.env.get("PUSH_TRIGGER_SECRET");
+  const given = req.headers.get("x-push-secret");
+  if (!secret || !given || !(await sameSecret(given, secret))) {
+    return new Response(JSON.stringify({ error: "Forbidden" }), {
+      status: 403,
       headers: { "Content-Type": "application/json" },
     });
   }
