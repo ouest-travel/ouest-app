@@ -33,6 +33,13 @@ struct HomeView: View {
             Group {
                 if viewModel.isLoading {
                     skeletonLoadingView
+                } else if let failure = viewModel.failure, viewModel.trips.isEmpty {
+                    OuestErrorState(
+                        error: failure,
+                        context: "your trips",
+                        detail: viewModel.failureDetail,
+                        onRecover: { Task { await viewModel.fetchTrips() } }
+                    )
                 } else if viewModel.trips.isEmpty {
                     emptyStateView
                 } else {

@@ -2,6 +2,8 @@ import SwiftUI
 
 struct BalanceSummaryView: View {
     @Bindable var viewModel: ExpensesViewModel
+    /// Viewers see the balances, but only the owner and editors can change them.
+    var canEdit = true
     @Environment(\.dismiss) private var dismiss
     @State private var contentAppeared = false
 
@@ -49,6 +51,11 @@ struct BalanceSummaryView: View {
                     contentAppeared = true
                 }
             }
+            .alert("Couldn't save that", isPresented: settleErrorBinding) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(viewModel.settleError ?? "")
+            }
             .confirmationDialog(
                 settlementToConfirm.map {
                     "Mark \($0.formattedAmount) from \(firstName($0.from.name)) to \(firstName($0.to.name)) as paid?"
@@ -70,7 +77,7 @@ struct BalanceSummaryView: View {
                     settlementToConfirm = nil
                 }
             } message: { _ in
-                Text("This marks the matching unsettled splits as paid. If it was a mistake, you can undo it from the Settled section below.")
+                Text("This settles everything between the two of them so far. If it was a mistake, you can undo it from the Settled section below.")
             }
             .confirmationDialog(
                 groupToUndo.map {
@@ -96,6 +103,13 @@ struct BalanceSummaryView: View {
                 Text("This will re-open the underlying splits as unpaid so they show up in Suggested Settlements again.")
             }
         }
+    }
+
+    private var settleErrorBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.settleError != nil },
+            set: { if !$0 { viewModel.settleError = nil } }
+        )
     }
 
     private var confirmBinding: Binding<Bool> {
@@ -186,12 +200,18 @@ struct BalanceSummaryView: View {
                     settlementCard(settlement)
                 }
             }
+
+            if !canEdit {
+                Text("The trip's owner or an editor can mark these as paid.")
+                    .font(OuestTheme.Typography.caption)
+                    .foregroundStyle(OuestTheme.Colors.textSecondary)
+            }
         }
     }
 
     /// One row in the suggested-settlements list. From-avatar → amount →
     /// to-avatar on the top half, "Mark Paid" CTA on the bottom half. Taps
-    /// the CTA → confirmation dialog → batch-settle the direct splits.
+    /// the CTA → confirmation dialog → settle everything between the two.
     private func settlementCard(_ settlement: Settlement) -> some View {
         VStack(spacing: OuestTheme.Spacing.sm) {
             HStack(spacing: OuestTheme.Spacing.md) {
@@ -227,23 +247,25 @@ struct BalanceSummaryView: View {
                 Spacer()
             }
 
-            Button {
-                HapticFeedback.light()
-                settlementToConfirm = settlement
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                    Text("Mark Paid")
+            if canEdit {
+                Button {
+                    HapticFeedback.light()
+                    settlementToConfirm = settlement
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text("Mark Paid")
+                    }
+                    .font(OuestTheme.Typography.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(OuestTheme.Colors.brand)
+                    .clipShape(Capsule())
                 }
-                .font(OuestTheme.Typography.caption.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .background(OuestTheme.Colors.brand)
-                .clipShape(Capsule())
+                .buttonStyle(.plain)
+                .disabled(isSettling)
             }
-            .buttonStyle(.plain)
-            .disabled(isSettling)
         }
         .padding(OuestTheme.Spacing.md)
         .background(OuestTheme.Colors.brand.opacity(0.06))
@@ -311,23 +333,25 @@ struct BalanceSummaryView: View {
 
             Spacer()
 
-            Button {
-                HapticFeedback.light()
-                groupToUndo = group
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.uturn.backward.circle.fill")
-                    Text("Undo")
+            if canEdit {
+                Button {
+                    HapticFeedback.light()
+                    groupToUndo = group
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.uturn.backward.circle.fill")
+                        Text("Undo")
+                    }
+                    .font(OuestTheme.Typography.caption.weight(.semibold))
+                    .foregroundStyle(OuestTheme.Colors.textSecondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(OuestTheme.Colors.surface)
+                    .clipShape(Capsule())
                 }
-                .font(OuestTheme.Typography.caption.weight(.semibold))
-                .foregroundStyle(OuestTheme.Colors.textSecondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(OuestTheme.Colors.surface)
-                .clipShape(Capsule())
+                .buttonStyle(.plain)
+                .disabled(isUndoing)
             }
-            .buttonStyle(.plain)
-            .disabled(isUndoing)
         }
         .padding(OuestTheme.Spacing.md)
         .background(OuestTheme.Colors.success.opacity(0.06))

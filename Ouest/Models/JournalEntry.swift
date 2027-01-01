@@ -153,10 +153,28 @@ struct UpdateJournalEntryPayload: Codable, Sendable {
     var longitude: Double?
     var mood: JournalMood?
 
+    /// Keys to send as an explicit `null`. See `UpdateTripPayload.nullFields`.
+    var nullFields: [CodingKeys] = []
+
     enum CodingKeys: String, CodingKey {
         case title, content, mood, latitude, longitude
         case entryDate = "entry_date"
         case imageUrl = "image_url"
         case locationName = "location_name"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(entryDate, forKey: .entryDate)
+        try container.encodeIfPresent(title, forKey: .title)
+        try container.encodeIfPresent(content, forKey: .content)
+        try container.encodeIfPresent(imageUrl, forKey: .imageUrl)
+        try container.encodeIfPresent(locationName, forKey: .locationName)
+        try container.encodeIfPresent(latitude, forKey: .latitude)
+        try container.encodeIfPresent(longitude, forKey: .longitude)
+        try container.encodeIfPresent(mood, forKey: .mood)
+        for key in nullFields {
+            try container.encodeNil(forKey: key)
+        }
     }
 }

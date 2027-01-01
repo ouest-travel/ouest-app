@@ -257,14 +257,6 @@ struct ExpenseSplit: Codable, Identifiable, Sendable {
         profile = try? container.decode(Profile.self, forKey: .profile)
     }
 
-    /// Formatted split amount
-    var formattedAmount: String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencyCode = "USD"
-        return formatter.string(from: NSNumber(value: amount)) ?? "$\(amount)"
-    }
-
     /// Display name from profile
     var displayName: String {
         profile?.fullName ?? "Unknown"
@@ -279,6 +271,8 @@ struct MemberBalance: Identifiable, Sendable {
     let avatarUrl: String?
     var totalPaid: Double
     var totalOwed: Double
+    /// The trip's currency, which every balance is stored in.
+    var currencyCode = "USD"
 
     var id: UUID { userId }
 
@@ -288,7 +282,7 @@ struct MemberBalance: Identifiable, Sendable {
     var formattedBalance: String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
-        formatter.currencyCode = "USD"
+        formatter.currencyCode = currencyCode
         let abs = Swift.abs(netBalance)
         let formatted = formatter.string(from: NSNumber(value: abs)) ?? "$\(abs)"
         if netBalance > 0.01 { return "+\(formatted)" }
@@ -309,14 +303,14 @@ struct Settlement: Identifiable, Sendable {
     var formattedAmount: String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
-        formatter.currencyCode = "USD"
+        formatter.currencyCode = from.currencyCode
         return formatter.string(from: NSNumber(value: amount)) ?? "$\(amount)"
     }
 }
 
-/// Groups already-settled splits by (debtor, payer) so the Balances view can
-/// show one row per pair with an aggregate amount + a single Undo action —
-/// mirrors how `markSettlementPaid` batches direct splits when settling.
+/// Everything already settled between two people, so the Balances view can show
+/// one row per pair with a single Undo action. Mirrors `markSettlementPaid`,
+/// which settles what each owes the other.
 struct SettledGroup: Identifiable, Sendable {
     let debtorId: UUID
     let debtorName: String
@@ -324,6 +318,7 @@ struct SettledGroup: Identifiable, Sendable {
     let payerId: UUID
     let payerName: String
     let payerAvatarUrl: String?
+    /// What the debtor paid once both directions are netted off.
     let amount: Double
     /// IDs of the underlying splits — used by unsettleGroup to reverse them.
     let splitIds: [UUID]
@@ -332,13 +327,6 @@ struct SettledGroup: Identifiable, Sendable {
     let latestSettledAt: Date?
 
     var id: String { "\(debtorId)-\(payerId)" }
-
-    var formattedAmount: String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencyCode = "USD"
-        return formatter.string(from: NSNumber(value: amount)) ?? "$\(amount)"
-    }
 }
 
 // MARK: - Create Expense Payload
@@ -385,6 +373,9 @@ struct UpdateExpensePayload: Codable, Sendable {
     var splitType: SplitType?
     var receiptUrl: String?
 
+    /// Keys to send as an explicit `null`. See `UpdateTripPayload.nullFields`.
+    var nullFields: [CodingKeys] = []
+
     enum CodingKeys: String, CodingKey {
         case title, description, amount, currency, category, date
         case originalAmount = "original_amount"
@@ -392,6 +383,24 @@ struct UpdateExpensePayload: Codable, Sendable {
         case fxRate = "fx_rate"
         case splitType = "split_type"
         case receiptUrl = "receipt_url"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(title, forKey: .title)
+        try container.encodeIfPresent(description, forKey: .description)
+        try container.encodeIfPresent(amount, forKey: .amount)
+        try container.encodeIfPresent(currency, forKey: .currency)
+        try container.encodeIfPresent(originalAmount, forKey: .originalAmount)
+        try container.encodeIfPresent(originalCurrency, forKey: .originalCurrency)
+        try container.encodeIfPresent(fxRate, forKey: .fxRate)
+        try container.encodeIfPresent(category, forKey: .category)
+        try container.encodeIfPresent(date, forKey: .date)
+        try container.encodeIfPresent(splitType, forKey: .splitType)
+        try container.encodeIfPresent(receiptUrl, forKey: .receiptUrl)
+        for key in nullFields {
+            try container.encodeNil(forKey: key)
+        }
     }
 }
 

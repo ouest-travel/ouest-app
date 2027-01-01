@@ -63,44 +63,95 @@ enum ExpensesService {
             .execute()
     }
 
-    /// Delete all splits for an expense (used before re-creating on edit)
-    static func deleteSplits(expenseId: UUID) async throws {
+    /// Add people to an expense, or change their share. A changed share goes
+    /// back to unpaid, because what was paid no longer matches it. One request,
+    /// so either every share changes or none do.
+    static func saveSplits(_ payloads: [CreateSplitPayload]) async throws {
+        guard !payloads.isEmpty else { return }
+        try await SupabaseManager.client
+            .from("expense_splits")
+            .upsert(payloads.map(UnpaidSplitPayload.init), onConflict: "expense_id,user_id")
+            .execute()
+    }
+
+    /// Take people off an expense
+    static func deleteSplits(expenseId: UUID, userIds: [UUID]) async throws {
+        guard !userIds.isEmpty else { return }
         try await SupabaseManager.client
             .from("expense_splits")
             .delete()
             .eq("expense_id", value: expenseId)
+            .in("user_id", values: userIds)
             .execute()
     }
 
-    /// Mark a single split as settled
-    static func settleSplit(id: UUID) async throws {
-        let payload = SettleSplitPayload(isSettled: true, settledAt: Date())
-        try await SupabaseManager.client
-            .from("expense_splits")
-            .update(payload)
-            .eq("id", value: id)
-            .execute()
-    }
+    /// Mark splits as paid or unpaid, all in one request
+    static func setSplitsSettled(ids: [UUID], _ isSettled: Bool) async throws {
+        struct UpdatedRow: Decodable { let id: UUID }
 
-    /// Mark a single split as unsettled
-    static func unsettleSplit(id: UUID) async throws {
-        let payload = SettleSplitPayload(isSettled: false, settledAt: nil)
-        try await SupabaseManager.client
+        // Row-level security skips rows a viewer can't change instead of
+        // raising an error, so ask for the rows to know they really changed.
+        let updated: [UpdatedRow] = try await SupabaseManager.client
             .from("expense_splits")
-            .update(payload)
-            .eq("id", value: id)
+            .update(SettleSplitPayload(isSettled: isSettled, settledAt: isSettled ? Date() : nil))
+            .in("id", values: ids)
+            .select("id")
             .execute()
+            .value
+        guard updated.count == ids.count else { throw ExpensesServiceError.splitsNotUpdated }
     }
 }
 
-// MARK: - Internal Payload
+enum ExpensesServiceError: LocalizedError {
+    /// Some splits weren't changed: no permission, or someone removed them.
+    case splitsNotUpdated
 
-private struct SettleSplitPayload: Codable {
+    var errorDescription: String? {
+        switch self {
+        case .splitsNotUpdated:
+            return "Nothing was marked. Only the trip's owner and editors can do this."
+        }
+    }
+}
+
+// MARK: - Internal Payloads
+
+private struct SettleSplitPayload: Encodable {
     let isSettled: Bool
     let settledAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case isSettled = "is_settled"
         case settledAt = "settled_at"
+    }
+
+    // An explicit null, so undoing a payment also clears its date.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(isSettled, forKey: .isSettled)
+        try container.encode(settledAt, forKey: .settledAt)
+    }
+}
+
+private struct UnpaidSplitPayload: Encodable {
+    let split: CreateSplitPayload
+
+    init(_ split: CreateSplitPayload) { self.split = split }
+
+    enum CodingKeys: String, CodingKey {
+        case amount
+        case expenseId = "expense_id"
+        case userId = "user_id"
+        case isSettled = "is_settled"
+        case settledAt = "settled_at"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(split.expenseId, forKey: .expenseId)
+        try container.encode(split.userId, forKey: .userId)
+        try container.encode(split.amount, forKey: .amount)
+        try container.encode(false, forKey: .isSettled)
+        try container.encodeNil(forKey: .settledAt)
     }
 }

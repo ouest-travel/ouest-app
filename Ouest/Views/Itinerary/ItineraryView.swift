@@ -201,9 +201,9 @@ struct ItineraryView: View {
                         daySection(for: day)
                             .id(day.id)
                     }
-                    .onMove { from, to in
+                    .onMove(perform: canEdit ? { from, to in
                         viewModel.moveDays(from: from, to: to)
-                    }
+                    } : nil)
                     // Days can't be deleted via swipe (the destructive flow
                     // for whole days lives in the section-header •••-menu
                     // with a confirmation dialog). .deleteDisabled keeps

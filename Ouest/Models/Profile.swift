@@ -60,11 +60,28 @@ struct UpdateProfilePayload: Codable, Sendable {
     var travelInterests: [String]?
     var isPrivate: Bool?
 
+    /// Keys to send as an explicit `null`. See `UpdateTripPayload.nullFields`.
+    var nullFields: [CodingKeys] = []
+
     enum CodingKeys: String, CodingKey {
         case bio, nationality, handle
         case fullName = "full_name"
         case avatarUrl = "avatar_url"
         case travelInterests = "travel_interests"
         case isPrivate = "is_private"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(fullName, forKey: .fullName)
+        try container.encodeIfPresent(handle, forKey: .handle)
+        try container.encodeIfPresent(bio, forKey: .bio)
+        try container.encodeIfPresent(nationality, forKey: .nationality)
+        try container.encodeIfPresent(avatarUrl, forKey: .avatarUrl)
+        try container.encodeIfPresent(travelInterests, forKey: .travelInterests)
+        try container.encodeIfPresent(isPrivate, forKey: .isPrivate)
+        for key in nullFields {
+            try container.encodeNil(forKey: key)
+        }
     }
 }

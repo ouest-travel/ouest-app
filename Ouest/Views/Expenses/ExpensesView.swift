@@ -5,7 +5,7 @@ struct ExpensesView: View {
     let canEdit: Bool
     @State private var viewModel: ExpensesViewModel
     @State private var contentAppeared = false
-    @State private var importedCount: Int?
+    @State private var importResult: String?
 
     init(trip: Trip, canEdit: Bool = true) {
         self.trip = trip
@@ -60,11 +60,11 @@ struct ExpensesView: View {
 
                             Button {
                                 Task {
-                                    let count = await viewModel.importEstimatesFromItinerary()
-                                    if count > 0 {
-                                        importedCount = count
+                                    let result = await viewModel.importEstimatesFromItinerary()
+                                    if result.imported + result.skipped > 0 {
+                                        importResult = importMessage(result)
                                         try? await Task.sleep(for: .seconds(2.5))
-                                        importedCount = nil
+                                        importResult = nil
                                     }
                                 }
                             } label: {
@@ -95,11 +95,11 @@ struct ExpensesView: View {
             AddExpenseView(viewModel: viewModel)
         }
         .sheet(isPresented: $viewModel.showBalanceSummary) {
-            BalanceSummaryView(viewModel: viewModel)
+            BalanceSummaryView(viewModel: viewModel, canEdit: canEdit)
         }
         .overlay(alignment: .bottom) {
-            if let count = importedCount {
-                Text("Imported \(count) estimate\(count == 1 ? "" : "s") from itinerary")
+            if let importResult {
+                Text(importResult)
                     .font(OuestTheme.Typography.caption)
                     .foregroundStyle(.white)
                     .padding(.horizontal, OuestTheme.Spacing.lg)
@@ -108,9 +108,14 @@ struct ExpensesView: View {
                     .clipShape(Capsule())
                     .padding(.bottom, OuestTheme.Layout.tabBarInset)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .animation(OuestTheme.Anim.smooth, value: importedCount)
+                    .animation(OuestTheme.Anim.smooth, value: importResult)
             }
         }
+    }
+
+    private func importMessage(_ result: (imported: Int, skipped: Int)) -> String {
+        let imported = "Imported \(result.imported) estimate\(result.imported == 1 ? "" : "s") from itinerary"
+        return result.skipped == 0 ? imported : "\(imported). \(result.skipped) skipped: no exchange rate"
     }
 
     // MARK: - Expense List
@@ -237,11 +242,11 @@ struct ExpensesView: View {
                 },
                 secondary: .init("Import from itinerary") {
                     Task {
-                        let count = await viewModel.importEstimatesFromItinerary()
-                        if count > 0 {
-                            importedCount = count
+                        let result = await viewModel.importEstimatesFromItinerary()
+                        if result.imported + result.skipped > 0 {
+                            importResult = importMessage(result)
                             try? await Task.sleep(for: .seconds(2.5))
-                            importedCount = nil
+                            importResult = nil
                         }
                     }
                 }

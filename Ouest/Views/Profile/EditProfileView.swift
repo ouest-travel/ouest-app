@@ -369,7 +369,7 @@ struct EditProfileView: View {
                 avatarUrl = try await StorageService.uploadProfileAvatar(data: data, userId: userId)
             }
 
-            let payload = UpdateProfilePayload(
+            var payload = UpdateProfilePayload(
                 fullName: trimmedName,
                 handle: trimmedHandle.isEmpty ? nil : trimmedHandle,
                 bio: bio.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -381,6 +381,10 @@ struct EditProfileView: View {
                 avatarUrl: avatarUrl,
                 travelInterests: selectedInterests.map(\.rawValue)
             )
+            if payload.handle == nil { payload.nullFields.append(.handle) }
+            if payload.bio == nil { payload.nullFields.append(.bio) }
+            if payload.nationality == nil { payload.nullFields.append(.nationality) }
+            if payload.avatarUrl == nil { payload.nullFields.append(.avatarUrl) }
 
             try await authViewModel.updateProfile(payload)
             HapticFeedback.success()

@@ -12,6 +12,13 @@ struct JournalView: View {
         Group {
             if viewModel.isLoading {
                 loadingView
+            } else if let failure = viewModel.loadFailure, viewModel.entries.isEmpty {
+                OuestErrorState(
+                    error: failure,
+                    context: "the journal",
+                    detail: viewModel.failureDetail,
+                    onRecover: { Task { await viewModel.loadEntries(tripId: trip.id) } }
+                )
             } else if viewModel.entries.isEmpty {
                 emptyState
             } else {

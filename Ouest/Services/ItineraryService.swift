@@ -288,8 +288,23 @@ enum ItineraryService {
             .execute()
     }
 
+    /// Numbers to park days on while they swap places. A trip can't have two
+    /// days with the same number, even for a moment, so a day can't move
+    /// straight into a number that another day still has.
+    static func parkingNumbers(for dayNumbers: [Int]) -> [Int] {
+        let highest = dayNumbers.max() ?? 0
+        return dayNumbers.indices.map { highest + $0 + 1 }
+    }
+
     /// Batch-update dayNumber and date for reordering days
     static func reorderDays(_ updates: [(id: UUID, dayNumber: Int, date: Date?)]) async throws {
+        for (update, parked) in zip(updates, parkingNumbers(for: updates.map(\.dayNumber))) {
+            try await SupabaseManager.client
+                .from("itinerary_days")
+                .update(["day_number": parked])
+                .eq("id", value: update.id)
+                .execute()
+        }
         for update in updates {
             let payload = UpdateDayOrderPayload(dayNumber: update.dayNumber, date: update.date)
             try await SupabaseManager.client

@@ -205,6 +205,9 @@ struct UpdateActivityPayload: Codable, Sendable {
     var currency: String?
     var sortOrder: Int?
 
+    /// Keys to send as an explicit `null`. See `UpdateTripPayload.nullFields`.
+    var nullFields: [CodingKeys] = []
+
     enum CodingKeys: String, CodingKey {
         case title, description, latitude, longitude, category, currency
         case locationName = "location_name"
@@ -212,5 +215,23 @@ struct UpdateActivityPayload: Codable, Sendable {
         case endTime = "end_time"
         case costEstimate = "cost_estimate"
         case sortOrder = "sort_order"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(title, forKey: .title)
+        try container.encodeIfPresent(description, forKey: .description)
+        try container.encodeIfPresent(locationName, forKey: .locationName)
+        try container.encodeIfPresent(latitude, forKey: .latitude)
+        try container.encodeIfPresent(longitude, forKey: .longitude)
+        try container.encodeIfPresent(startTime, forKey: .startTime)
+        try container.encodeIfPresent(endTime, forKey: .endTime)
+        try container.encodeIfPresent(category, forKey: .category)
+        try container.encodeIfPresent(costEstimate, forKey: .costEstimate)
+        try container.encodeIfPresent(currency, forKey: .currency)
+        try container.encodeIfPresent(sortOrder, forKey: .sortOrder)
+        for key in nullFields {
+            try container.encodeNil(forKey: key)
+        }
     }
 }

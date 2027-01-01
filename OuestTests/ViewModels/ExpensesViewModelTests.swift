@@ -199,7 +199,7 @@ struct ExpensesViewModelTests {
         #expect(bobBalance?.netBalance == -50)
     }
 
-    @Test("settlements minimizes payments correctly")
+    @Test("settlements keep each debt between the two people who share it")
     @MainActor
     func settlements() {
         let vm = ExpensesViewModel(trip: makeTrip())
@@ -243,12 +243,202 @@ struct ExpensesViewModelTests {
         #expect(bobBalance?.netBalance == 0)
         #expect(charlieBalance?.netBalance == -60)
 
-        // Settlement: Charlie pays Alice $60
+        // Bob owes Alice 40 less the 20 Alice owes Bob. Charlie owes each directly.
         let settlements = vm.settlements
-        #expect(settlements.count == 1)
-        #expect(settlements[0].amount == 60)
-        #expect(settlements[0].from.userId == charlie)
-        #expect(settlements[0].to.userId == alice)
+        func amount(_ from: UUID, _ to: UUID) -> Double? {
+            settlements.first { $0.from.userId == from && $0.to.userId == to }?.amount
+        }
+        #expect(settlements.count == 3)
+        #expect(amount(charlie, alice) == 40)
+        #expect(amount(charlie, bob) == 20)
+        #expect(amount(bob, alice) == 20)
+    }
+
+    /// An expense split evenly, with split amounts rounded as the database does.
+    private func shared(_ amount: Double, paidBy: UUID, between people: [UUID]) -> Expense {
+        let id = UUID()
+        let share = (amount / Double(people.count) * 100).rounded() / 100
+        return Expense(
+            id: id, tripId: UUID(), paidBy: paidBy, title: "Shared", amount: amount, splitType: .equal,
+            splits: people.map { ExpenseSplit(expenseId: id, userId: $0, amount: share) }
+        )
+    }
+
+    @MainActor
+    private func settle(_ ids: [UUID], in vm: ExpensesViewModel) {
+        for e in vm.expenses.indices {
+            for s in (vm.expenses[e].splits ?? []).indices where ids.contains(vm.expenses[e].splits![s].id) {
+                vm.expenses[e].splits![s].isSettled = true
+            }
+        }
+    }
+
+    @Test("Marking a settlement paid clears the debt instead of reversing it")
+    @MainActor
+    func markPaidClearsBothDirections() throws {
+        let vm = ExpensesViewModel(trip: makeTrip(currency: "CAD"))
+        let dev = UUID(), tim = UUID()
+        vm.expenses = [
+            shared(100, paidBy: dev, between: [dev, tim]),
+            shared(60, paidBy: tim, between: [dev, tim]),
+        ]
+
+        let settlement = try #require(vm.settlements.first)
+        #expect(settlement.from.userId == tim)
+        #expect(settlement.to.userId == dev)
+        #expect(settlement.amount == 20)
+
+        settle(vm.splitIds(for: settlement), in: vm)
+
+        #expect(vm.settlements.isEmpty)
+        #expect(vm.memberBalances.allSatisfy(\.isSettled))
+
+        let group = try #require(vm.settledGroups.first)
+        #expect(vm.settledGroups.count == 1)
+        #expect(group.debtorId == tim)
+        #expect(group.amount == 20)
+        #expect(group.splitIds.count == 2)
+    }
+
+    @Test("Every settlement can be marked paid, including in a chain of three")
+    @MainActor
+    func everySettlementCanBePaid() {
+        let vm = ExpensesViewModel(trip: makeTrip())
+        let dev = UUID(), tim = UUID(), sara = UUID()
+        vm.expenses = [
+            shared(90, paidBy: dev, between: [dev, tim, sara]),
+            shared(60, paidBy: sara, between: [sara, tim]),
+            shared(100, paidBy: tim, between: [dev, tim, sara]),
+        ]
+
+        var rounds = 0
+        while let next = vm.settlements.first, rounds < 10 {
+            let ids = vm.splitIds(for: next)
+            #expect(!ids.isEmpty)
+            settle(ids, in: vm)
+            rounds += 1
+        }
+
+        #expect(vm.settlements.isEmpty)
+        #expect(vm.memberBalances.allSatisfy(\.isSettled))
+    }
+
+    @Test("A Full Amount expense is the payer's own cost")
+    @MainActor
+    func fullAmountOwesNothing() throws {
+        let vm = ExpensesViewModel(trip: makeTrip())
+        let ana = UUID(), ben = UUID(), cy = UUID()
+        vm.expenses = [
+            Expense(tripId: UUID(), paidBy: ana, title: "Hotel", amount: 500, splitType: .full),
+            shared(60, paidBy: ben, between: [ben, cy]),
+        ]
+
+        #expect(vm.memberBalances.first { $0.userId == ana }?.netBalance == 0)
+        #expect(vm.settlements.count == 1)
+        let settlement = try #require(vm.settlements.first)
+        #expect(settlement.from.userId == cy)
+        #expect(settlement.to.userId == ben)
+        #expect(settlement.amount == 30)
+    }
+
+    @Test("Balances add up to zero when a split leaves a spare cent")
+    @MainActor
+    func balancesAddUpToZero() {
+        let vm = ExpensesViewModel(trip: makeTrip())
+        let people = [UUID(), UUID(), UUID()]
+        vm.expenses = [shared(100, paidBy: people[0], between: people)]
+
+        let total = vm.memberBalances.reduce(0) { $0 + $1.netBalance }
+        #expect(abs(total) < 0.001)
+    }
+
+    @Test("Balances use the trip's currency")
+    @MainActor
+    func balancesUseTripCurrency() throws {
+        let vm = ExpensesViewModel(trip: makeTrip(currency: "JPY"))
+        let dev = UUID(), tim = UUID()
+        vm.expenses = [shared(1000, paidBy: dev, between: [dev, tim])]
+
+        #expect(vm.memberBalances.allSatisfy { $0.currencyCode == "JPY" })
+        let settlement = try #require(vm.settlements.first)
+        #expect(settlement.formattedAmount == Expense(tripId: UUID(), paidBy: dev, title: "", amount: 500, currency: "JPY").formattedAmount)
+    }
+
+    @Test("Renaming an expense leaves every share alone")
+    @MainActor
+    func renamingKeepsShares() {
+        let vm = ExpensesViewModel(trip: makeTrip())
+        let expense = shared(100, paidBy: UUID(), between: [UUID(), UUID(), UUID()])
+        vm.populateFormFromExpense(expense)
+        vm.expenseTitle = "New name"
+
+        let changes = vm.splitChanges(editing: expense, totalAmount: 100, fxRate: nil)
+        #expect(changes.save.isEmpty)
+        #expect(changes.remove.isEmpty)
+    }
+
+    @Test("A custom share in another currency isn't changed by rounding")
+    @MainActor
+    func customForeignSharesKept() {
+        let vm = ExpensesViewModel(trip: makeTrip(currency: "JPY"))
+        let a = UUID(), b = UUID(), id = UUID()
+        let expense = Expense(
+            id: id, tripId: UUID(), paidBy: a, title: "Lunch", amount: 10000, currency: "JPY",
+            originalAmount: 66.67, originalCurrency: "USD", fxRate: 150, splitType: .custom,
+            splits: [
+                ExpenseSplit(expenseId: id, userId: a, amount: 5000),
+                ExpenseSplit(expenseId: id, userId: b, amount: 5000),
+            ]
+        )
+        vm.populateFormFromExpense(expense)
+        #expect(vm.splitChanges(editing: expense, totalAmount: 10000, fxRate: 150).save.isEmpty)
+
+        vm.customSplits[b] = "20.00"
+        let changes = vm.splitChanges(editing: expense, totalAmount: 10000, fxRate: 150)
+        #expect(changes.save.map(\.userId) == [b])
+        #expect(changes.save.first?.amount == 3000)
+    }
+
+    @Test("Editing who shares an expense only touches what changed")
+    @MainActor
+    func editingMembers() {
+        let vm = ExpensesViewModel(trip: makeTrip())
+        let a = UUID(), b = UUID(), c = UUID()
+        let expense = shared(90, paidBy: a, between: [a, b])
+        vm.populateFormFromExpense(expense)
+        vm.selectedMembers = [a, c]
+
+        let changes = vm.splitChanges(editing: expense, totalAmount: 90, fxRate: nil)
+        #expect(changes.save.map(\.userId) == [c])
+        #expect(changes.remove == [b])
+    }
+
+    @Test("Imported estimates are converted to the trip's currency")
+    @MainActor
+    func importConverts() throws {
+        let vm = ExpensesViewModel(trip: makeTrip(currency: "CAD"))
+        let dinner = Activity(dayId: UUID(), title: "Dinner", costEstimate: 5000, currency: "JPY", sortOrder: 0)
+
+        let payload = try #require(vm.estimatePayload(for: dinner, paidBy: UUID(), rate: 0.0095))
+        #expect(payload.amount == 47.5)
+        #expect(payload.currency == "CAD")
+        #expect(payload.originalAmount == 5000)
+        #expect(payload.originalCurrency == "JPY")
+        #expect(payload.fxRate == 0.0095)
+
+        let museum = Activity(dayId: UUID(), title: "Museum", costEstimate: 20, currency: "CAD", sortOrder: 1)
+        let same = try #require(vm.estimatePayload(for: museum, paidBy: UUID(), rate: 1))
+        #expect(same.amount == 20)
+        #expect(same.originalCurrency == nil)
+        #expect(same.fxRate == nil)
+    }
+
+    @Test("Removing a description sends an explicit null")
+    func clearedDescriptionIsSent() throws {
+        let data = try JSONEncoder().encode(UpdateExpensePayload(title: "A", nullFields: [.description]))
+        let dict = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(dict["description"] is NSNull)
+        #expect(dict["amount"] == nil)
     }
 
     @Test("populateFormFromExpense sets all form fields")

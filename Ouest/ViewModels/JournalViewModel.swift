@@ -12,6 +12,9 @@ final class JournalViewModel {
 
     var failureDetail: String?
 
+    /// The journal itself couldn't load, as opposed to a save or delete failing.
+    var loadFailure: OuestError?
+
     // MARK: - Form State
     var title = ""
     var content = ""
@@ -36,7 +39,8 @@ final class JournalViewModel {
     // MARK: - Load
 
     func loadEntries(tripId: UUID) async {
-        isLoading = true
+        isLoading = entries.isEmpty
+        loadFailure = nil
 
         failure = nil
 
@@ -48,6 +52,7 @@ final class JournalViewModel {
         } catch {
 
             failure = OuestError(error)
+            loadFailure = failure
 
             failureDetail = error.localizedDescription
         }
@@ -137,6 +142,9 @@ final class JournalViewModel {
             if let url = photoUrl {
                 payload.imageUrl = url
             }
+            if payload.content == nil { payload.nullFields.append(.content) }
+            if payload.locationName == nil { payload.nullFields.append(.locationName) }
+            if payload.mood == nil { payload.nullFields.append(.mood) }
 
             let updated = try await JournalService.updateEntry(id: id, payload)
             if let index = entries.firstIndex(where: { $0.id == id }) {

@@ -86,6 +86,9 @@ final class ItineraryViewModel {
 
     let trip: Trip
     private var currentUserId: UUID?
+    /// The latest day reorder being saved. Anything else that reads or changes
+    /// day numbers waits for it.
+    private var reorderTask: Task<Void, Never>?
 
     init(trip: Trip) {
         self.trip = trip
@@ -144,6 +147,7 @@ final class ItineraryViewModel {
     // MARK: - Load Itinerary
 
     func loadItinerary() async {
+        await reorderTask?.value
         isLoading = days.isEmpty
         failure = nil
 
@@ -202,6 +206,7 @@ final class ItineraryViewModel {
 
     func addDay() async {
         isSaving = true
+        await reorderTask?.value
         let nextNumber = (days.map(\.dayNumber).max() ?? 0) + 1
 
         // If trip has dates, calculate the date for this new day
@@ -257,6 +262,9 @@ final class ItineraryViewModel {
     }
 
     func deleteDay(_ day: ItineraryDay) async {
+        await reorderTask?.value
+        // A reorder may have renumbered it since it was picked.
+        let day = days.first { $0.id == day.id } ?? day
         do {
             try await ItineraryService.deleteDay(id: day.id)
             days.removeAll { $0.id == day.id }
@@ -354,7 +362,8 @@ final class ItineraryViewModel {
                     endTime: endTimeStr,
                     category: activityCategory,
                     costEstimate: hasCost ? Double(activityCostText) : nil,
-                    currency: hasCost ? activityCurrency : nil
+                    currency: hasCost ? activityCurrency : nil,
+                    nullFields: clearedActivityFields()
                 )
                 let updated = try await ItineraryService.updateActivity(id: editing.id, payload)
                 updateActivityInDay(day.id, activity: updated)
@@ -390,6 +399,21 @@ final class ItineraryViewModel {
             isSaving = false
             return false
         }
+    }
+
+    /// What the form leaves empty, so saving removes the old value.
+    func clearedActivityFields() -> [UpdateActivityPayload.CodingKeys] {
+        var cleared: [UpdateActivityPayload.CodingKeys] = []
+        if activityDescription.isEmpty { cleared.append(.description) }
+        if activityLocationName.isEmpty { cleared.append(.locationName) }
+        if activityLatitude == nil || activityLongitude == nil { cleared += [.latitude, .longitude] }
+        if !hasStartTime { cleared.append(.startTime) }
+        if !hasEndTime { cleared.append(.endTime) }
+        // Text that isn't a number keeps the old cost rather than wiping it.
+        if !hasCost || activityCostText.trimmingCharacters(in: .whitespaces).isEmpty {
+            cleared.append(.costEstimate)
+        }
+        return cleared
     }
 
     func deleteActivity(_ activity: Activity, fromDay dayId: UUID) async {
@@ -509,8 +533,18 @@ final class ItineraryViewModel {
 
         // Persist in background
         let updates = days.map { (id: $0.id, dayNumber: $0.dayNumber, date: $0.date) }
-        Task {
-            try? await ItineraryService.reorderDays(updates)
+        let previous = reorderTask
+        reorderTask = Task {
+            // One move at a time: two at once could claim the same number.
+            await previous?.value
+            do {
+                try await ItineraryService.reorderDays(updates)
+            } catch {
+                HapticFeedback.error()
+                toast = .failure("Couldn't save the new order. Try again.")
+                // Show the order that was really saved.
+                if let saved = try? await ItineraryService.fetchDays(tripId: trip.id) { days = saved }
+            }
         }
 
         HapticFeedback.selection()
