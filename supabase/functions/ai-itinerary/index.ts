@@ -24,7 +24,7 @@ interface TripPreferences {
 interface GenerateRequest {
   inputType: "generate";
   tripId: string;
-  userId: string;
+  userId?: string;           // still sent by the app; ignored — the caller comes from the JWT
   destination: string;
   startDate: string;         // ISO date "2026-06-15"
   endDate: string;           // ISO date
@@ -34,7 +34,7 @@ interface GenerateRequest {
 interface ImportRequest {
   inputType: "import";
   tripId: string;
-  userId: string;
+  userId?: string;           // still sent by the app; ignored — the caller comes from the JWT
   inputText: string;         // URL or freeform text; may be empty when PDFs are attached
   startDate?: string;        // optional; AI infers if missing
   endDate?: string;
@@ -1184,8 +1184,8 @@ Deno.serve(async (req: Request) => {
   }
 
   // Validate
-  if (!body.tripId || !body.userId || !body.inputType) {
-    return json({ error: "Missing required fields: tripId, userId, inputType" }, 400);
+  if (!body.tripId || !body.inputType) {
+    return json({ error: "Missing required fields: tripId, inputType" }, 400);
   }
 
   if (body.inputType === "generate") {
@@ -1212,13 +1212,48 @@ Deno.serve(async (req: Request) => {
     return json({ error: `Unknown inputType: ${(body as AIRequest).inputType}` }, 400);
   }
 
-  // Service-role client used for both rate limiting and downstream DB writes.
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+  // Resolve the caller from their own JWT — never trust a user id in the body.
+  const userClient = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: authHeader } },
+  });
+  const {
+    data: { user },
+    error: userError,
+  } = await userClient.auth.getUser();
+  if (userError || !user) {
+    return json({ error: "Invalid session" }, 401);
+  }
+  const userId = user.id;
+
+  // Service-role client used for both rate limiting and downstream DB writes.
   const supabase = createClient(supabaseUrl, serviceRoleKey);
 
+  // That client bypasses RLS, so enforce the itinerary write rule here: only
+  // an owner or editor of the trip (the app's `MemberRole.canEdit`, and the
+  // itinerary_days policies). A trip that doesn't exist and one the caller
+  // can't edit get the same answer, so trip ids can't be probed.
+  const { data: membership, error: membershipError } = await supabase
+    .from("trip_members")
+    .select("role")
+    .eq("trip_id", body.tripId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (membershipError) {
+    console.error("Membership check failed:", membershipError);
+  }
+  if (membership?.role !== "owner" && membership?.role !== "editor") {
+    return json(
+      { success: false, error: "You don't have permission to edit this trip." },
+      403
+    );
+  }
+
   // 1. Rate limit — reject before any expensive work.
-  const rateLimit = await checkRateLimit(supabase, body.userId);
+  const rateLimit = await checkRateLimit(supabase, userId);
   if (!rateLimit.ok) {
     return json(
       {
@@ -1233,7 +1268,7 @@ Deno.serve(async (req: Request) => {
 
   // 2. Log the attempt up-front so even failed Claude calls count toward the
   //    quota (prevents retry-loop abuse).
-  const usageRowId = await logUsageStart(supabase, body.userId, body.inputType);
+  const usageRowId = await logUsageStart(supabase, userId, body.inputType);
 
   try {
     // 3. Enrich context — fetch trip details, taste profile, and weather in
@@ -1250,8 +1285,8 @@ Deno.serve(async (req: Request) => {
         : Promise.resolve(null);
 
     const [tripCtx, tasteProfile, weatherSummary] = await Promise.all([
-      fetchTripContext(supabase, body.tripId, body.userId),
-      fetchTasteProfile(supabase, body.userId, body.tripId),
+      fetchTripContext(supabase, body.tripId, userId),
+      fetchTasteProfile(supabase, userId, body.tripId),
       weatherPromise,
     ]);
 
@@ -1305,7 +1340,7 @@ Deno.serve(async (req: Request) => {
     const { dayCount, activityCount } = await insertItinerary(
       supabase,
       body.tripId,
-      body.userId,
+      userId,
       itinerary,
       startDate
     );
