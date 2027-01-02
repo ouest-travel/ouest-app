@@ -11,7 +11,15 @@ struct TripsViewModelTests {
         let vm = TripsViewModel()
         #expect(vm.trips.isEmpty)
         #expect(vm.isLoading == false)
-        #expect(vm.errorMessage == nil)
+        #expect(vm.failure == nil)
+        #expect(vm.failureDetail == nil)
+    }
+
+    /// Home picks its message from this: someone who isn't the owner should
+    /// hear why the trip is still there, not "try again".
+    @Test("A trip that wasn't deleted reads as a permission problem")
+    func notDeletedIsNoPermission() {
+        #expect(OuestError(TripServiceError.notDeleted) == .noPermission)
     }
 
     @Test("Filtered trip arrays work correctly")
@@ -52,6 +60,24 @@ struct TripsViewModelTests {
 
         vm.trips = [later, past, soon]
         #expect(vm.upcomingTrip?.title == "Soon")
+    }
+
+    @Test("Only the owner is kept from leaving, so a trip is never left unmanaged")
+    @MainActor
+    func whoCanLeave() {
+        let vm = TripsViewModel()
+        let trip = makeTrip(status: .planning)
+        let owner = UUID(), editor = UUID(), viewer = UUID()
+        vm.trips = [trip]
+        vm.tripMembers[trip.id] = [(owner, MemberRole.owner), (editor, .editor), (viewer, .viewer)].map {
+            TripMemberPreview(id: UUID(), tripId: trip.id, userId: $0.0, role: $0.1, profile: nil)
+        }
+
+        #expect(vm.role(of: owner, in: trip)?.canLeave == false)
+        #expect(vm.role(of: editor, in: trip)?.canLeave == true)
+        #expect(vm.role(of: viewer, in: trip)?.canLeave == true)
+        // Unknown until members load: neither Leave nor Delete is offered.
+        #expect(vm.role(of: UUID(), in: trip) == nil)
     }
 
     @Test("upcomingTrip is nil when no trips")

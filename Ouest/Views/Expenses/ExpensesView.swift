@@ -2,11 +2,14 @@ import SwiftUI
 
 struct ExpensesView: View {
     let trip: Trip
+    let canEdit: Bool
     @State private var viewModel: ExpensesViewModel
     @State private var contentAppeared = false
+    @State private var importResult: String?
 
-    init(trip: Trip) {
+    init(trip: Trip, canEdit: Bool = true) {
         self.trip = trip
+        self.canEdit = canEdit
         self._viewModel = State(initialValue: ExpensesViewModel(trip: trip))
     }
 
@@ -14,10 +17,13 @@ struct ExpensesView: View {
         Group {
             if viewModel.isLoading {
                 skeletonView
-            } else if let error = viewModel.errorMessage {
-                ErrorView(message: error) {
-                    Task { await viewModel.loadExpenses() }
-                }
+            } else if let failure = viewModel.failure {
+                OuestErrorState(
+                    error: failure,
+                    context: "your expenses",
+                    detail: viewModel.failureDetail,
+                    onRecover: { Task { await viewModel.loadExpenses() } }
+                )
             } else if viewModel.expenses.isEmpty {
                 emptyStateView
             } else {
@@ -38,18 +44,39 @@ struct ExpensesView: View {
                             Image(systemName: "chart.pie")
                                 .foregroundStyle(OuestTheme.Colors.brand)
                         }
+                        .accessibilityLabel("Balance summary")
                     }
 
-                    // Add expense button
-                    Button {
-                        HapticFeedback.light()
-                        viewModel.resetForm()
-                        viewModel.preselectAllMembers()
-                        viewModel.showAddExpense = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .fontWeight(.semibold)
-                            .foregroundStyle(OuestTheme.Colors.brand)
+                    if canEdit {
+                        // Add expense / import menu
+                        Menu {
+                            Button {
+                                viewModel.resetForm()
+                                viewModel.preselectAllMembers()
+                                viewModel.showAddExpense = true
+                            } label: {
+                                Label("Add Expense", systemImage: "plus")
+                            }
+
+                            Button {
+                                Task {
+                                    let result = await viewModel.importEstimatesFromItinerary()
+                                    if result.imported + result.skipped > 0 {
+                                        importResult = importMessage(result)
+                                        try? await Task.sleep(for: .seconds(2.5))
+                                        importResult = nil
+                                    }
+                                }
+                            } label: {
+                                Label("Import from Itinerary", systemImage: "square.and.arrow.down")
+                            }
+                        } label: {
+                            Image(systemName: "plus")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(OuestTheme.Colors.brand)
+                        }
+                        .accessibilityLabel("Add expense")
+                        .accessibilityHint("Opens a menu to add an expense or import from itinerary")
                     }
                 }
             }
@@ -61,18 +88,34 @@ struct ExpensesView: View {
             }
         }
         .refreshable {
-            contentAppeared = false
+            // Content stays in place; pull-to-refresh shouldn't replay the entrance.
             await viewModel.loadExpenses()
-            withAnimation(OuestTheme.Anim.smooth) {
-                contentAppeared = true
-            }
         }
         .sheet(isPresented: $viewModel.showAddExpense) {
             AddExpenseView(viewModel: viewModel)
         }
         .sheet(isPresented: $viewModel.showBalanceSummary) {
-            BalanceSummaryView(viewModel: viewModel)
+            BalanceSummaryView(viewModel: viewModel, canEdit: canEdit)
         }
+        .overlay(alignment: .bottom) {
+            if let importResult {
+                Text(importResult)
+                    .font(OuestTheme.Typography.caption)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, OuestTheme.Spacing.lg)
+                    .padding(.vertical, OuestTheme.Spacing.sm)
+                    .background(OuestTheme.Colors.success.opacity(0.9))
+                    .clipShape(Capsule())
+                    .padding(.bottom, OuestTheme.Layout.tabBarInset)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .animation(OuestTheme.Anim.smooth, value: importResult)
+            }
+        }
+    }
+
+    private func importMessage(_ result: (imported: Int, skipped: Int)) -> String {
+        let imported = "Imported \(result.imported) estimate\(result.imported == 1 ? "" : "s") from itinerary"
+        return result.skipped == 0 ? imported : "\(imported). \(result.skipped) skipped: no exchange rate"
     }
 
     // MARK: - Expense List
@@ -95,23 +138,25 @@ struct ExpensesView: View {
                     ExpenseCardView(expense: expense, viewModel: viewModel)
                         .fadeSlideIn(isVisible: contentAppeared, delay: Double(index) * 0.06 + 0.1)
                         .contextMenu {
-                            Button {
-                                viewModel.populateFormFromExpense(expense)
-                                viewModel.showAddExpense = true
-                            } label: {
-                                Label("Edit", systemImage: "pencil")
-                            }
-                            Button(role: .destructive) {
-                                Task { await viewModel.deleteExpense(expense) }
-                            } label: {
-                                Label("Delete", systemImage: "trash")
+                            if canEdit {
+                                Button {
+                                    viewModel.populateFormFromExpense(expense)
+                                    viewModel.showAddExpense = true
+                                } label: {
+                                    Label("Edit", systemImage: "pencil")
+                                }
+                                Button(role: .destructive) {
+                                    Task { await viewModel.deleteExpense(expense) }
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
                             }
                         }
                 }
             }
             .padding(.horizontal, OuestTheme.Spacing.lg)
             .padding(.top, OuestTheme.Spacing.sm)
-            .padding(.bottom, OuestTheme.Spacing.xxxl)
+            .padding(.bottom, OuestTheme.Layout.tabBarInset)
         }
     }
 
@@ -181,38 +226,39 @@ struct ExpensesView: View {
 
     // MARK: - Empty State
 
+    @ViewBuilder
     private var emptyStateView: some View {
-        VStack(spacing: OuestTheme.Spacing.xxl) {
-            Spacer()
-
-            VStack(spacing: OuestTheme.Spacing.md) {
-                Image(systemName: "creditcard")
-                    .font(.system(size: 48))
-                    .foregroundStyle(OuestTheme.Colors.brandGradient)
-                    .bouncyAppear(isVisible: contentAppeared, delay: 0)
-
-                Text("Track expenses")
-                    .font(OuestTheme.Typography.screenTitle)
-                    .fadeSlideIn(isVisible: contentAppeared, delay: 0.15)
-
-                Text("Add shared expenses and split\ncosts with your travel group")
-                    .font(.subheadline)
-                    .foregroundStyle(OuestTheme.Colors.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fadeSlideIn(isVisible: contentAppeared, delay: 0.25)
-            }
-
-            OuestButton(title: "Add First Expense") {
-                viewModel.resetForm()
-                viewModel.preselectAllMembers()
-                viewModel.showAddExpense = true
-            }
-            .frame(width: 220)
-            .fadeSlideIn(isVisible: contentAppeared, delay: 0.35)
-
-            Spacer()
+        // Two branches on canEdit — the brief calls this out explicitly:
+        // a primary a view-only member cannot use is never rendered.
+        if canEdit {
+            OuestEmptyState(
+                symbol: "creditcard",
+                title: "Track shared spending",
+                message: "Add expenses here and split the cost across the group.",
+                primary: .init("Add first expense") {
+                    viewModel.resetForm()
+                    viewModel.preselectAllMembers()
+                    viewModel.showAddExpense = true
+                },
+                secondary: .init("Import from itinerary") {
+                    Task {
+                        let result = await viewModel.importEstimatesFromItinerary()
+                        if result.imported + result.skipped > 0 {
+                            importResult = importMessage(result)
+                            try? await Task.sleep(for: .seconds(2.5))
+                            importResult = nil
+                        }
+                    }
+                }
+            )
+        } else {
+            OuestEmptyState(
+                symbol: "creditcard",
+                title: "No expenses yet",
+                message: "The trip owner hasn't added any shared expenses.",
+                footnote: "You have view-only access."
+            )
         }
-        .padding(OuestTheme.Spacing.xxxl)
     }
 
     // MARK: - Skeleton Loading
@@ -239,7 +285,7 @@ struct ExpensesView: View {
                     .padding(OuestTheme.Spacing.md)
                     .background(OuestTheme.Colors.surface)
                     .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.lg))
-                    .shadow(OuestTheme.Shadow.md)
+                    .ouestElevation(.md)
                 }
             }
             .padding(.horizontal, OuestTheme.Spacing.lg)

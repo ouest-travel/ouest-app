@@ -5,6 +5,11 @@ struct TripCardView: View {
     var style: CardStyle = .standard
     var members: [TripMemberPreview] = []
 
+    /// Namespace for the iOS 18 zoom transition into `TripDetailView`.
+    /// Optional so previews and any callers that don't set up the namespace
+    /// keep working — the modifier is only applied when a namespace is given.
+    var namespace: Namespace.ID? = nil
+
     enum CardStyle {
         case standard   // Regular list card
         case featured   // Hero card for upcoming trip
@@ -25,9 +30,9 @@ struct TripCardView: View {
         ZStack(alignment: .bottomLeading) {
             coverImage(height: 220)
 
-            // Gradient overlay
+            // Gradient overlay (75% deep navy)
             LinearGradient(
-                colors: [.clear, .black.opacity(0.7)],
+                colors: [.clear, OuestTheme.Colors.deepNavy.opacity(0.75)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -72,7 +77,8 @@ struct TripCardView: View {
         }
         .frame(height: 220)
         .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.xl))
-        .shadow(OuestTheme.Shadow.lg)
+        .ouestElevation(.lg)
+        .zoomSource(id: trip.id, in: namespace)
     }
 
     // MARK: - Standard List Card
@@ -121,7 +127,8 @@ struct TripCardView: View {
         .padding(OuestTheme.Spacing.md)
         .background(OuestTheme.Colors.surface)
         .clipShape(RoundedRectangle(cornerRadius: OuestTheme.Radius.lg))
-        .shadow(OuestTheme.Shadow.md)
+        .ouestElevation(.md)
+        .zoomSource(id: trip.id, in: namespace)
     }
 
     // MARK: - Member Avatar Stack
@@ -187,14 +194,13 @@ struct TripCardView: View {
                 placeholderGradient
             }
         }
-        .frame(height: height)
-        .clipped()
+        .boundedFill(height: height)
     }
 
     private var placeholderGradient: some View {
         ZStack {
             LinearGradient(
-                colors: destinationColors,
+                colors: OuestTheme.Colors.tripGradient(for: trip.destination),
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -204,12 +210,6 @@ struct TripCardView: View {
         }
     }
 
-    /// Generate a consistent gradient based on the destination name
-    private var destinationColors: [Color] {
-        let hash = abs(trip.destination.hashValue)
-        return OuestTheme.Colors.tripGradients[hash % OuestTheme.Colors.tripGradients.count]
-    }
-
     private var statusBadge: some View {
         HStack(spacing: OuestTheme.Spacing.xs) {
             Image(systemName: trip.status.icon)
@@ -217,18 +217,18 @@ struct TripCardView: View {
             Text(trip.status.label)
                 .font(OuestTheme.Typography.micro)
         }
-        .foregroundStyle(statusColor)
+        .foregroundStyle(statusStyle.ink)
         .padding(.horizontal, OuestTheme.Spacing.sm)
         .padding(.vertical, OuestTheme.Spacing.xxs)
-        .background(statusColor.opacity(0.12))
+        .background(statusStyle.tint)
         .clipShape(Capsule())
     }
 
-    private var statusColor: Color {
+    private var statusStyle: OuestTheme.StatusStyle {
         switch trip.status {
-        case .planning: OuestTheme.Colors.planning
-        case .active: OuestTheme.Colors.active
-        case .completed: OuestTheme.Colors.completed
+        case .planning: .planning
+        case .active: .active
+        case .completed: .completed
         }
     }
 }

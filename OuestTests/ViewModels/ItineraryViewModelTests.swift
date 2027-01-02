@@ -27,7 +27,8 @@ struct ItineraryViewModelTests {
         #expect(vm.days.isEmpty)
         #expect(vm.isLoading == false)
         #expect(vm.isSaving == false)
-        #expect(vm.errorMessage == nil)
+        #expect(vm.failure == nil)
+        #expect(vm.failureDetail == nil)
         #expect(vm.editingActivity == nil)
     }
 
@@ -169,5 +170,46 @@ struct ItineraryViewModelTests {
         #expect(sorted[0].title == "Second")
         #expect(sorted[1].title == "Third")
         #expect(sorted[2].title == "First")
+    }
+
+    @Test("Emptied activity details are cleared, and the rest left alone")
+    @MainActor
+    func clearedActivityFields() throws {
+        let vm = ItineraryViewModel(trip: makeTrip())
+        vm.activityTitle = "Dinner"
+        #expect(vm.clearedActivityFields() == [
+            .description, .locationName, .latitude, .longitude, .startTime, .endTime, .costEstimate,
+        ])
+
+        vm.activityDescription = "Window seat"
+        vm.activityLocationName = "Bar"
+        vm.activityLatitude = 41
+        vm.activityLongitude = 2
+        vm.hasStartTime = true
+        vm.hasEndTime = true
+        vm.hasCost = true
+        vm.activityCostText = "12,50" // can't be read yet, so the old cost stays
+        #expect(vm.clearedActivityFields().isEmpty)
+
+        let data = try JSONEncoder().encode(UpdateActivityPayload(title: "Dinner", nullFields: [.startTime]))
+        let dict = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(dict["start_time"] is NSNull)
+        #expect(dict["end_time"] == nil)
+    }
+
+    @Test("Reordering days never gives two days the same number")
+    func reorderingNeverCollides() {
+        // Day 1 dragged to the end of 4: what's stored, and what each becomes.
+        var stored = [2, 3, 4, 1]
+        let final = [1, 2, 3, 4]
+        for (index, number) in ItineraryService.parkingNumbers(for: final).enumerated() {
+            #expect(!stored.contains(number))
+            stored[index] = number
+        }
+        for (index, number) in final.enumerated() {
+            #expect(!stored.contains(number))
+            stored[index] = number
+        }
+        #expect(stored == final)
     }
 }

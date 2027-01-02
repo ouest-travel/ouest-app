@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import MapKit
 
 // MARK: - Activity Category
 
@@ -15,7 +16,7 @@ enum ActivityCategory: String, Codable, CaseIterable, Sendable {
         case .food: "Food"
         case .transport: "Transport"
         case .activity: "Activity"
-        case .accommodation: "Accommodation"
+        case .accommodation: "Stay"
         case .other: "Other"
         }
     }
@@ -37,6 +38,21 @@ enum ActivityCategory: String, Codable, CaseIterable, Sendable {
         case .activity: .green
         case .accommodation: .purple
         case .other: .gray
+        }
+    }
+
+    /// Infer category from MapKit point-of-interest category
+    static func from(pointOfInterest: MKPointOfInterestCategory?) -> ActivityCategory {
+        guard let poi = pointOfInterest else { return .activity }
+        switch poi {
+        case .restaurant, .cafe, .bakery, .brewery, .foodMarket, .winery:
+            return .food
+        case .hotel:
+            return .accommodation
+        case .publicTransport, .airport, .carRental, .evCharger, .gasStation, .parking:
+            return .transport
+        default:
+            return .activity
         }
     }
 }
@@ -110,6 +126,14 @@ struct Activity: Codable, Identifiable, Sendable {
     }
 
     /// Formatted cost: "$25.00"
+    /// What a map pin is labelled: the place, or the title when there is none.
+    /// Quick Add and My Pins put the place in the title and its area ("Shibuya,
+    /// Tokyo, Japan") in the location, which would label every stop the same.
+    var pinLabel: String {
+        let place = locationName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return place.isEmpty || place.contains(",") ? title : place
+    }
+
     var formattedCost: String? {
         guard let cost = costEstimate, cost > 0 else { return nil }
         let formatter = NumberFormatter()
@@ -181,6 +205,9 @@ struct UpdateActivityPayload: Codable, Sendable {
     var currency: String?
     var sortOrder: Int?
 
+    /// Keys to send as an explicit `null`. See `UpdateTripPayload.nullFields`.
+    var nullFields: [CodingKeys] = []
+
     enum CodingKeys: String, CodingKey {
         case title, description, latitude, longitude, category, currency
         case locationName = "location_name"
@@ -188,5 +215,23 @@ struct UpdateActivityPayload: Codable, Sendable {
         case endTime = "end_time"
         case costEstimate = "cost_estimate"
         case sortOrder = "sort_order"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(title, forKey: .title)
+        try container.encodeIfPresent(description, forKey: .description)
+        try container.encodeIfPresent(locationName, forKey: .locationName)
+        try container.encodeIfPresent(latitude, forKey: .latitude)
+        try container.encodeIfPresent(longitude, forKey: .longitude)
+        try container.encodeIfPresent(startTime, forKey: .startTime)
+        try container.encodeIfPresent(endTime, forKey: .endTime)
+        try container.encodeIfPresent(category, forKey: .category)
+        try container.encodeIfPresent(costEstimate, forKey: .costEstimate)
+        try container.encodeIfPresent(currency, forKey: .currency)
+        try container.encodeIfPresent(sortOrder, forKey: .sortOrder)
+        for key in nullFields {
+            try container.encodeNil(forKey: key)
+        }
     }
 }
