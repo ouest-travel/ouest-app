@@ -141,6 +141,17 @@ enum TripService {
             .execute()
     }
 
+    /// Take the current user off a trip. Already being off it counts as done.
+    static func leaveTrip(id: UUID) async throws {
+        let userId = try await SupabaseManager.client.auth.session.user.id
+        try await SupabaseManager.client
+            .from("trip_members")
+            .delete()
+            .eq("trip_id", value: id)
+            .eq("user_id", value: userId)
+            .execute()
+    }
+
     /// Fetch lightweight member previews for multiple trips in one query (home screen)
     static func fetchMemberPreviews(tripIds: [UUID]) async throws -> [TripMemberPreview] {
         try await SupabaseManager.client

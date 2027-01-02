@@ -4,6 +4,8 @@ import Observation
 extension Notification.Name {
     /// Posted after joining a trip, so Home can list it.
     static let tripJoined = Notification.Name("OuestTripJoined")
+    /// Posted after leaving a trip, so Home can drop it.
+    static let tripLeft = Notification.Name("OuestTripLeft")
 }
 
 /// Manages state for the join-trip-via-invite flow.

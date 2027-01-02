@@ -199,6 +199,32 @@ struct ExpensesViewModelTests {
         #expect(bobBalance?.netBalance == -50)
     }
 
+    @Test("Someone who left the trip keeps their name on what they owe")
+    @MainActor
+    func balancesNameFormerMembers() {
+        let vm = ExpensesViewModel(trip: makeTrip())
+        let alice = Profile(id: UUID(), email: "a@example.com", fullName: "Alice")
+        let bob = Profile(id: UUID(), email: "b@example.com", fullName: "Bob")
+        // Neither is in `members`, as after leaving.
+        vm.expenses = [
+            Expense(
+                tripId: UUID(), paidBy: alice.id, title: "Dinner", amount: 100, splitType: .equal,
+                splits: [
+                    ExpenseSplit(expenseId: UUID(), userId: alice.id, amount: 50, profile: alice),
+                    ExpenseSplit(expenseId: UUID(), userId: bob.id, amount: 50, profile: bob),
+                ],
+                paidByProfile: alice
+            ),
+        ]
+
+        #expect(vm.settlements.map(\.from.name) == ["Bob"])
+        #expect(vm.settlements.map(\.to.name) == ["Alice"])
+
+        vm.expenses[0].splits?[1].isSettled = true
+        #expect(vm.settledGroups.map(\.debtorName) == ["Bob"])
+        #expect(vm.settledGroups.map(\.payerName) == ["Alice"])
+    }
+
     @Test("settlements keep each debt between the two people who share it")
     @MainActor
     func settlements() {

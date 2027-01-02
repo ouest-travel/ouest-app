@@ -16,6 +16,7 @@ struct TripDetailView: View {
     @State private var showMembers = false
     @State private var showShareSheet = false
     @State private var showDeleteConfirmation = false
+    @State private var showLeaveConfirmation = false
     @State private var contentAppeared = false
     @State private var toast: OuestToast?
 
@@ -141,29 +142,38 @@ struct TripDetailView: View {
             }
         }
         .toolbar {
-            if viewModel.canEdit {
+            if let role = viewModel.myRole {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button {
-                            showShareSheet = true
-                        } label: {
-                            Label("Share Trip", systemImage: "square.and.arrow.up")
-                        }
+                        if role.canEdit {
+                            Button {
+                                showShareSheet = true
+                            } label: {
+                                Label("Share Trip", systemImage: "square.and.arrow.up")
+                            }
 
-                        Button {
-                            showEditTrip = true
-                        } label: {
-                            Label("Edit Trip", systemImage: "pencil")
-                        }
+                            Button {
+                                showEditTrip = true
+                            } label: {
+                                Label("Edit Trip", systemImage: "pencil")
+                            }
 
-                        Button {
-                            showMembers = true
-                        } label: {
-                            Label("Manage Members", systemImage: "person.2")
-                        }
+                            Button {
+                                showMembers = true
+                            } label: {
+                                Label("Manage Members", systemImage: "person.2")
+                            }
 
-                        if viewModel.myRole == .owner {
                             Divider()
+                        }
+
+                        if role.canLeave {
+                            Button(role: .destructive) {
+                                showLeaveConfirmation = true
+                            } label: {
+                                Label("Leave Trip", systemImage: "rectangle.portrait.and.arrow.right")
+                            }
+                        } else {
                             Button(role: .destructive) {
                                 showDeleteConfirmation = true
                             } label: {
@@ -173,6 +183,7 @@ struct TripDetailView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
+                    .accessibilityLabel("Trip options")
                 }
             }
         }
@@ -194,6 +205,22 @@ struct TripDetailView: View {
             }
         } message: {
             Text("This will permanently delete \"\(trip.title)\" and all its data. This cannot be undone.")
+        }
+        .alert("Leave Trip", isPresented: $showLeaveConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Leave", role: .destructive) {
+                Task {
+                    if await viewModel.leaveTrip() {
+                        HapticFeedback.success()
+                        dismiss()
+                    } else {
+                        HapticFeedback.error()
+                        toast = .failure("Couldn't leave the trip. Try again.")
+                    }
+                }
+            }
+        } message: {
+            Text("\"\(trip.title)\" will be removed from your trips. Anything you added stays with the group, and you'll need an invite to come back.")
         }
     }
 

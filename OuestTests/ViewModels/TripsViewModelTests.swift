@@ -62,6 +62,24 @@ struct TripsViewModelTests {
         #expect(vm.upcomingTrip?.title == "Soon")
     }
 
+    @Test("Only the owner is kept from leaving, so a trip is never left unmanaged")
+    @MainActor
+    func whoCanLeave() {
+        let vm = TripsViewModel()
+        let trip = makeTrip(status: .planning)
+        let owner = UUID(), editor = UUID(), viewer = UUID()
+        vm.trips = [trip]
+        vm.tripMembers[trip.id] = [(owner, MemberRole.owner), (editor, .editor), (viewer, .viewer)].map {
+            TripMemberPreview(id: UUID(), tripId: trip.id, userId: $0.0, role: $0.1, profile: nil)
+        }
+
+        #expect(vm.role(of: owner, in: trip)?.canLeave == false)
+        #expect(vm.role(of: editor, in: trip)?.canLeave == true)
+        #expect(vm.role(of: viewer, in: trip)?.canLeave == true)
+        // Unknown until members load: neither Leave nor Delete is offered.
+        #expect(vm.role(of: UUID(), in: trip) == nil)
+    }
+
     @Test("upcomingTrip is nil when no trips")
     @MainActor
     func noUpcomingTrip() {

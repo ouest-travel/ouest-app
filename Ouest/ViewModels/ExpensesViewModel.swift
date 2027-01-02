@@ -163,17 +163,28 @@ final class ExpensesViewModel {
         // Build balances for all unique user IDs
         let allUserIds = Set(paid.keys).union(owed.keys)
         return allUserIds.map { userId in
-            let member = members.first(where: { $0.userId == userId })
+            let profile = profile(for: userId)
             return MemberBalance(
                 userId: userId,
-                name: member?.profile?.fullName ?? "Unknown",
-                avatarUrl: member?.profile?.avatarUrl,
+                name: profile?.fullName ?? "Unknown",
+                avatarUrl: profile?.avatarUrl,
                 totalPaid: paid[userId, default: 0],
                 totalOwed: owed[userId, default: 0],
                 currencyCode: tripCurrency
             )
         }
         .sorted { $0.netBalance > $1.netBalance }
+    }
+
+    /// Who someone is, including people who left the trip: they're gone from
+    /// `members`, but their expenses and splits still carry their profile.
+    private func profile(for userId: UUID) -> Profile? {
+        if let member = members.first(where: { $0.userId == userId }) { return member.profile }
+        for expense in expenses {
+            if expense.paidBy == userId, let profile = expense.paidByProfile { return profile }
+            if let profile = expense.splits?.first(where: { $0.userId == userId })?.profile { return profile }
+        }
+        return nil
     }
 
     /// Two people, whichever way round.
@@ -407,15 +418,15 @@ final class ExpensesViewModel {
     var settledGroups: [SettledGroup] {
         splitsByPair(settled: true).map { pair, entries in
             let payment = net(pair, entries)
-            let debtor = members.first(where: { $0.userId == payment.from })
-            let payer = members.first(where: { $0.userId == payment.to })
+            let debtor = profile(for: payment.from)
+            let payer = profile(for: payment.to)
             return SettledGroup(
                 debtorId: payment.from,
-                debtorName: debtor?.profile?.fullName ?? "Unknown",
-                debtorAvatarUrl: debtor?.profile?.avatarUrl,
+                debtorName: debtor?.fullName ?? "Unknown",
+                debtorAvatarUrl: debtor?.avatarUrl,
                 payerId: payment.to,
-                payerName: payer?.profile?.fullName ?? "Unknown",
-                payerAvatarUrl: payer?.profile?.avatarUrl,
+                payerName: payer?.fullName ?? "Unknown",
+                payerAvatarUrl: payer?.avatarUrl,
                 amount: payment.amount,
                 splitIds: entries.map { $0.split.id },
                 latestSettledAt: entries.compactMap { $0.split.settledAt }.max()

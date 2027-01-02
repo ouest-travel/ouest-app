@@ -14,6 +14,7 @@ struct HomeView: View {
 
     // Context menu state
     @State private var tripToDelete: Trip?
+    @State private var tripToLeave: Trip?
     @State private var tripToEdit: Trip?
     @State private var tripToShare: Trip?
     @State private var showPastTrips = false
@@ -93,6 +94,9 @@ struct HomeView: View {
             .onReceive(NotificationCenter.default.publisher(for: .tripJoined)) { _ in
                 Task { await viewModel.fetchTrips() }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .tripLeft)) { _ in
+                Task { await viewModel.fetchTrips() }
+            }
             .ouestToast($toast)
             .task {
                 if let userId = authViewModel.currentUser?.id {
@@ -154,6 +158,12 @@ struct HomeView: View {
                     Text("Are you sure you want to delete \"\(trip.title)\"? This cannot be undone.")
                 }
             }
+            .alert("Leave Trip", isPresented: leaveAlertBinding, presenting: tripToLeave) { trip in
+                Button("Cancel", role: .cancel) {}
+                Button("Leave", role: .destructive) { leave(trip) }
+            } message: { trip in
+                Text("\"\(trip.title)\" will be removed from your trips. Anything you added stays with the group, and you'll need an invite to come back.")
+            }
         }
     }
 
@@ -214,6 +224,25 @@ struct HomeView: View {
             get: { tripToDelete != nil },
             set: { if !$0 { tripToDelete = nil } }
         )
+    }
+
+    private var leaveAlertBinding: Binding<Bool> {
+        Binding(
+            get: { tripToLeave != nil },
+            set: { if !$0 { tripToLeave = nil } }
+        )
+    }
+
+    private func leave(_ trip: Trip) {
+        Task {
+            if await viewModel.leaveTrip(trip) {
+                HapticFeedback.success()
+                toast = .success("You left \(trip.title)")
+            } else {
+                HapticFeedback.error()
+                toast = .failure("Couldn't leave the trip. Try again.")
+            }
+        }
     }
 
     // MARK: - Share Prompt
@@ -484,6 +513,8 @@ struct HomeView: View {
 
     @ViewBuilder
     private func tripContextMenu(for trip: Trip) -> some View {
+        let role = viewModel.role(of: authViewModel.currentUser?.id, in: trip)
+
         // Share — opens full share sheet with invite link + QR code
         Button {
             tripToShare = trip
@@ -491,41 +522,53 @@ struct HomeView: View {
             Label("Share Trip", systemImage: "square.and.arrow.up")
         }
 
-        // Edit
-        Button {
-            tripToEdit = trip
-        } label: {
-            Label("Edit Trip", systemImage: "pencil")
-        }
+        if role?.canEdit == true {
+            // Edit
+            Button {
+                tripToEdit = trip
+            } label: {
+                Label("Edit Trip", systemImage: "pencil")
+            }
 
-        // Status submenu
-        Menu {
-            ForEach(TripStatus.allCases, id: \.self) { status in
-                if status != trip.status {
-                    Button {
-                        HapticFeedback.medium()
-                        Task {
-                            withAnimation(OuestTheme.Anim.smooth) {
-                                // Optimistic local update for snappy feel
+            // Status submenu
+            Menu {
+                ForEach(TripStatus.allCases, id: \.self) { status in
+                    if status != trip.status {
+                        Button {
+                            HapticFeedback.medium()
+                            Task {
+                                withAnimation(OuestTheme.Anim.smooth) {
+                                    // Optimistic local update for snappy feel
+                                }
+                                await viewModel.updateTripStatus(trip, to: status)
                             }
-                            await viewModel.updateTripStatus(trip, to: status)
+                        } label: {
+                            Label("Mark as \(status.label)", systemImage: status.icon)
                         }
-                    } label: {
-                        Label("Mark as \(status.label)", systemImage: status.icon)
                     }
                 }
+            } label: {
+                Label("Change Status", systemImage: "arrow.triangle.2.circlepath")
             }
-        } label: {
-            Label("Change Status", systemImage: "arrow.triangle.2.circlepath")
         }
 
-        Divider()
+        // Only the owner can delete a trip; everyone else can leave it.
+        if let role {
+            Divider()
 
-        // Delete (destructive)
-        Button(role: .destructive) {
-            tripToDelete = trip
-        } label: {
-            Label("Delete Trip", systemImage: "trash")
+            if role.canLeave {
+                Button(role: .destructive) {
+                    tripToLeave = trip
+                } label: {
+                    Label("Leave Trip", systemImage: "rectangle.portrait.and.arrow.right")
+                }
+            } else {
+                Button(role: .destructive) {
+                    tripToDelete = trip
+                } label: {
+                    Label("Delete Trip", systemImage: "trash")
+                }
+            }
         }
     }
 

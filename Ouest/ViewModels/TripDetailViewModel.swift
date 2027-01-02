@@ -441,6 +441,22 @@ final class TripDetailViewModel {
         }
     }
 
+    /// Leave the trip. Returns whether it worked, so the view can close or
+    /// let the person try again.
+    func leaveTrip() async -> Bool {
+        guard let trip else { return false }
+        do {
+            try await TripService.leaveTrip(id: trip.id)
+            NotificationCenter.default.post(name: .tripLeft, object: nil)
+            return true
+        } catch {
+            #if DEBUG
+            print("[TripDetail] leaveTrip failed: \(error)")
+            #endif
+            return false
+        }
+    }
+
     func updateRole(member: TripMember, to role: MemberRole) async {
         do {
             try await TripService.updateMemberRole(memberId: member.id, role: role)

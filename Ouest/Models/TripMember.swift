@@ -27,6 +27,12 @@ enum MemberRole: String, Codable, CaseIterable, Sendable {
     var canEdit: Bool {
         self == .owner || self == .editor
     }
+
+    /// Owners delete the trip instead: leaving would strand everyone else
+    /// with nobody able to manage it.
+    var canLeave: Bool {
+        self != .owner
+    }
 }
 
 // MARK: - Trip Member

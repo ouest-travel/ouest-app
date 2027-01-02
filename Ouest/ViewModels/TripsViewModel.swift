@@ -30,6 +30,11 @@ final class TripsViewModel {
         tripMembers[trip.id] ?? []
     }
 
+    /// The user's role in a trip, or nil until its members have loaded.
+    func role(of userId: UUID?, in trip: Trip) -> MemberRole? {
+        membersForTrip(trip).first { $0.userId == userId }?.role
+    }
+
     func fetchTrips() async {
         isLoading = trips.isEmpty // Only show loading on first load
 
@@ -68,6 +73,22 @@ final class TripsViewModel {
             failure = OuestError(error)
 
             failureDetail = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Leave someone else's trip. Returns whether it worked, so the caller
+    /// can confirm it or let the person try again.
+    func leaveTrip(_ trip: Trip) async -> Bool {
+        do {
+            try await TripService.leaveTrip(id: trip.id)
+            trips.removeAll { $0.id == trip.id }
+            tripMembers.removeValue(forKey: trip.id)
+            return true
+        } catch {
+            #if DEBUG
+            print("[Trips] leaveTrip failed: \(error)")
+            #endif
             return false
         }
     }
